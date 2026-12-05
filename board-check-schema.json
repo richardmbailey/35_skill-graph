@@ -1,0 +1,19 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "boardPost",
+    "rememberNotices"
+  ],
+  "properties": {
+    "boardPost": {
+      "type": "string"
+    },
+    "rememberNotices": {
+      "type": "array",
+      "items": {
+        "type": "integer"
+      }
+    }
+  }
+}

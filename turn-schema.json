@@ -1,0 +1,51 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "message",
+    "files",
+    "boardPost",
+    "rememberNotices"
+  ],
+  "properties": {
+    "message": {
+      "type": "string"
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "encoding",
+          "content"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "encoding": {
+            "type": "string",
+            "enum": [
+              "utf8",
+              "base64"
+            ]
+          },
+          "content": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "boardPost": {
+      "type": "string"
+    },
+    "rememberNotices": {
+      "type": "array",
+      "items": {
+        "type": "integer"
+      }
+    }
+  }
+}
