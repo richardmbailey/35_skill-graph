@@ -12,28 +12,21 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import yazl from "yazl";
-import { emptyBoard, readBoard } from "./notice-board.js";
 
 const root = fileURLToPath(new URL("./sessions/", import.meta.url));
 const sessionPattern = /^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d\.\d{3}Z_[a-f0-9-]{36}$/;
-const heading = "# Agent Arcade conversation\n";
-const busy = new Set();
 
-export async function createSession(boardLimit = 20, agents) {
+export async function createSession(flow) {
   await mkdir(root, { recursive: true });
   const id = new Date().toISOString().replaceAll(":", "-") + "_" + randomUUID();
   const dir = path.join(root, id);
   await mkdir(dir);
-  await writeFile(path.join(dir, "conversation.md"), heading);
-  const board = emptyBoard(boardLimit);
-  if (agents) {
-    await writeFile(path.join(dir, "agents.json"), JSON.stringify(agents));
-    Object.assign(board, { checks: 0, lastCheckedTurn: -1, nextId: 1 });
-  }
-  await writeFile(path.join(dir, "notice-board.json"), JSON.stringify(board));
+  await writeFile(
+    path.join(dir, "workflow.json"),
+    JSON.stringify(flow, null, 2),
+  );
   return id;
 }
-
 export async function listSessions() {
   await mkdir(root, { recursive: true });
   return (await readdir(root))
@@ -72,25 +65,24 @@ function artifactPath(name) {
   return name;
 }
 
-export async function saveTurn(dir, from, to, reply, board) {
-  if (
-    !reply ||
-    typeof reply.message !== "string" ||
-    !reply.message.trim() ||
-    !Array.isArray(reply.files)
-  ) {
-    throw new Error("Codex returned an incomplete turn.");
-  }
-  if (busy.has(dir))
-    throw new Error("Another turn is being saved in this session.");
-  busy.add(dir);
-  let staging, transcriptTemp;
+export async function readRun(dir) {
+  const flow = JSON.parse(
+    await readFile(path.join(dir, "workflow.json"), "utf8"),
+  );
+  const folders = (await readdir(dir))
+    .filter((s) => /^step-\d+$/.test(s))
+    .sort();
+  const history = await Promise.all(
+    folders.map(async (folder) =>
+      JSON.parse(await readFile(path.join(dir, folder, "step.json"), "utf8")),
+    ),
+  );
+  return { flow, history };
+}
+export async function saveStep(dir, record, reply) {
+  const name = "step-" + String(record.number).padStart(5, "0");
+  const staging = await mkdtemp(path.join(dir, ".pending-"));
   try {
-    staging = await mkdtemp(path.join(dir, ".pending-"));
-    const folders = (await readdir(dir))
-      .filter((s) => /^turn-\d+$/.test(s))
-      .sort();
-    const name = "turn-" + String(folders.length + 1).padStart(5, "0");
     const files = [];
     for (const file of reply.files) {
       const relative = artifactPath(file.path);
@@ -110,88 +102,43 @@ export async function saveTurn(dir, from, to, reply, board) {
       await writeFile(target, bytes, { flag: "wx" });
       files.push(relative);
     }
-    const entry =
-      "### " +
-      new Date().toISOString() +
-      " · " +
-      from.name +
-      " → " +
-      to.name +
-      "\n" +
-      reply.message;
-    const section =
-      entry +
-      (files.length
-        ? "\n\nFiles\n" +
-          files
-            .map(
-              (f) =>
-                "- [" +
-                f.replace(/[\[\]\\]/g, "\\$&") +
-                "](" +
-                name +
-                "/files/" +
-                f
-                  .split("/")
-                  .map(encodeURIComponent)
-                  .join("/")
-                  .replaceAll("(", "%28")
-                  .replaceAll(")", "%29") +
-                ")",
-            )
-            .join("\n")
-        : "") +
-      "\n";
-    await writeFile(path.join(staging, "message.md"), section);
+    record.files = files;
+    record.textFiles = reply.files
+      .filter((f) => f.encoding === "utf8")
+      .map((f) => f.path);
     await writeFile(
-      path.join(staging, ".next-board.json"),
-      JSON.stringify(board),
+      path.join(staging, "step.json"),
+      JSON.stringify(record, null, 2),
     );
-    // Rebuild from committed turns so a previous interrupted index update recovers.
-    const history = await Promise.all(
-      folders.map((f) => readFile(path.join(dir, f, "message.md"), "utf8")),
-    );
-    transcriptTemp = path.join(dir, ".transcript-" + randomUUID());
-    await writeFile(transcriptTemp, [heading, ...history, section].join("\n"));
     await rename(staging, path.join(dir, name));
-    await readBoard(dir);
-    await rename(transcriptTemp, path.join(dir, "conversation.md"));
-    return { entry, files };
+    return record;
   } finally {
-    busy.delete(dir);
-    if (staging) await rm(staging, { recursive: true, force: true });
-    if (transcriptTemp) await rm(transcriptTemp, { force: true });
+    await rm(staging, { recursive: true, force: true });
   }
 }
-
 export async function downloadSession(id, res) {
   const dir = await sessionDirectory(id);
-  const board = await readBoard(dir);
-  const folders = (await readdir(dir))
-    .filter((s) => /^turn-\d+$/.test(s) && Number(s.slice(5)) <= board.turn)
-    .sort();
+  const { flow, history } = await readRun(dir);
   const zip = new yazl.ZipFile();
-  const sections = [heading];
-  async function addTree(relative) {
-    for (const item of await readdir(path.join(dir, relative), {
-      withFileTypes: true,
-    })) {
-      if (item.name === ".next-board.json" && /^turn-\d+$/.test(relative))
-        continue;
-      const file = relative + "/" + item.name;
-      if (item.isDirectory()) await addTree(file);
-      if (item.isFile()) zip.addFile(path.join(dir, file), id + "/" + file);
+  const latest = new Map();
+  const trace = ["# Skill Arcade run", flow.goal];
+  zip.addFile(path.join(dir, "workflow.json"), id + "/workflow.json");
+  for (const step of history) {
+    const folder = "step-" + String(step.number).padStart(5, "0");
+    trace.push("## " + step.number + ". " + step.name + "\n\n" + step.message);
+    zip.addFile(
+      path.join(dir, folder, "step.json"),
+      id + "/" + folder + "/step.json",
+    );
+    for (const file of step.files) {
+      const source = path.join(dir, folder, "files", file);
+      zip.addFile(source, id + "/" + folder + "/files/" + file);
+      latest.set(file, source);
     }
   }
-  for (const folder of folders) {
-    await addTree(folder);
-    sections.push(await readFile(path.join(dir, folder, "message.md"), "utf8"));
-  }
-  zip.addBuffer(
-    Buffer.from(JSON.stringify(board, null, 2)),
-    id + "/notice-board.json",
-  );
-  zip.addBuffer(Buffer.from(sections.join("\n")), id + "/conversation.md");
+  for (const [name, source] of latest)
+    zip.addFile(source, id + "/output/" + name);
+  zip.addBuffer(Buffer.from(trace.join("\n\n")), id + "/run.md");
   res.writeHead(200, {
     "Content-Type": "application/zip",
     "Content-Disposition": 'attachment; filename="' + id + '.zip"',

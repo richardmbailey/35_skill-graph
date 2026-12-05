@@ -695,3 +695,12 @@ button:disabled {
 .provider-group small {color:var(--muted);display:block;font:11px/1.4 var(--mono);margin-top:4px;overflow-wrap:anywhere}
 .provider-group [hidden], .provider-group[hidden], #codexModelField[hidden] {display:none}
 .form .local-fields label {font-weight:bold;margin:10px 0 4px}
+#editGoal{background:#d5efbd;border:2px solid var(--ink);border-radius:6px;box-shadow:2px 2px var(--ink);padding:8px 12px;font-weight:bold}
+#briefDialog{width:min(470px,94vw);border:2px solid var(--ink);color:var(--ink);border-radius:8px;padding:0;background:var(--paper)}
+#briefDialog::backdrop{background:#26203680}
+#briefForm{padding:0 16px 16px}
+#briefForm textarea{height:120px}
+#closeBrief{background:var(--paper);border:1px solid;border-radius:4px}
+.route-row{margin:8px 0;padding-bottom:10px;border-bottom:1px solid #c9b9ac}
+#routeLabels{position:absolute;inset:0;pointer-events:none}
+#routeLabels span{position:absolute;transform:translate(-50%,-50%);max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:4px;border:1px solid #a79d86;background:#fff9e9;padding:2px 5px;font:10px var(--mono)}

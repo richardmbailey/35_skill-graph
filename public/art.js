@@ -1,49 +1,13 @@
-export const roles = [
-  [
-    "Coordinator",
-    "Team lead",
-    "#d9cbfa",
-    "Guide the team, delegate tasks, and bring everyone’s ideas together.",
-    "Help the team design a delightful little game.",
-  ],
-  [
-    "Researcher",
-    "Fact finder",
-    "#bce8c9",
-    "Explore ideas, gather evidence, and share useful findings.",
-    "Find a fresh angle on the team’s game idea.",
-  ],
-  [
-    "Writer",
-    "Wordsmith",
-    "#ffbfd2",
-    "Turn the team’s ideas into clear, imaginative writing.",
-    "Write a short pitch for the game.",
-  ],
-  [
-    "Critic",
-    "Quality check",
-    "#ffcd98",
-    "Review ideas carefully and give constructive feedback.",
-    "Identify one improvement to the game.",
-  ],
-  [
-    "Coder",
-    "Builder",
-    "#bddef5",
-    "Design simple, practical software solutions.",
-    "Outline a minimal implementation of the game.",
-  ],
-  [
-    "Designer",
-    "Visual thinker",
-    "#f8df92",
-    "Explore visual ideas and make them approachable.",
-    "Describe a visual style for the game.",
-  ],
-  ["Plain agent", "Custom role", "#d4e4df", "", ""],
+export const templates = [
+  ["Plan", "Outline", "#d9cbfa", "plan"],
+  ["Build", "Implement", "#bce8c9", "build"],
+  ["Review", "Decide", "#ffbfd2", "review"],
+  ["Deliver", "Package", "#ffcd98", "deliver"],
+  ["Test", "Verify", "#bddef5", "test"],
+  ["Document", "Explain", "#f8df92", "document"],
+  ["Custom skill", "Your instructions", "#d4e4df", "custom-skill"],
 ];
-export const plainType = roles.length - 1;
+export const plainType = templates.length - 1;
 const sprites = [
   `............aa..........
 ............aa..........

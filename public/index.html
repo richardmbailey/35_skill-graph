@@ -3,55 +3,70 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>Agent Arcade · Playground</title>
+    <title>Skill Arcade · Flow studio</title>
     <link rel="stylesheet" href="/style.css" />
   </head>
   <body>
     <header>
-      <div class="brand"><canvas data-art="brand"></canvas>Agent Arcade</div>
-      <i></i><span class="playground">Playground</span>
-      <button type="button" class="runtime" id="openOptions" aria-haspopup="dialog">⚙ &nbsp; App options</button>
+      <div class="brand"><canvas data-art="brand"></canvas>Skill Arcade</div>
+      <i></i><span class="playground">Flow studio</span>
+      <button
+        type="button"
+        class="runtime"
+        id="openOptions"
+        aria-haspopup="dialog"
+      >
+        ⚙ &nbsp; App options
+      </button>
     </header>
     <main>
       <aside class="library">
         <div class="panel-title">
           <span class="icon">▦</span>
-          <h2>Agent library</h2>
+          <h2>Skill library</h2>
         </div>
-        <p>Drag an agent onto the canvas.</p>
+        <p>Drag a skill onto the canvas.</p>
         <div id="roles"></div>
         <div class="tip">
-          <strong>✦ &nbsp; Playground tip</strong>
-          <p>An arrow sends messages one way. Add a return arrow for replies.</p>
+          <strong>✦ &nbsp; Flow studio tip</strong>
+          <p>
+            Connect steps in order. In Routes, describe when a branch should
+            run.
+          </p>
         </div>
       </aside>
       <section class="middle">
         <div class="workspace-heading">
-          <div><div class="eyebrow"><b></b> WORKSPACE</div>
-          <h1>Agent playground<span>.</span></h1></div>
-          <button id="openBoard" aria-haspopup="dialog">▤ &nbsp;Notice board <span id="boardCount">0</span></button>
+          <div>
+            <div class="eyebrow"><b></b> WORKSPACE</div>
+            <h1>Skill playground<span>.</span></h1>
+          </div>
+          <button id="editGoal" aria-haspopup="dialog">
+            ✎ &nbsp; Run brief
+          </button>
         </div>
         <div class="board">
           <div class="bar">
-            <strong><span class="gridmark">⌗</span> Team canvas</strong
+            <strong><span class="gridmark">⌗</span> Flow canvas</strong
             ><span id="counts"></span>
           </div>
           <div id="field">
             <div id="world">
               <canvas id="wires"></canvas>
+              <div id="routeLabels"></div>
               <div id="nodes"></div>
             </div>
             <div class="canvas-tools">
               <button
                 id="pointer"
-                title="Select and move agents"
-                aria-label="Select and move agents"
+                title="Select and move skills"
+                aria-label="Select and move skills"
               >
                 ➤</button
               ><button
                 id="link"
-                title="Connect two agents"
-                aria-label="Connect two agents"
+                title="Connect two skills"
+                aria-label="Connect two skills"
               >
                 ⌁
               </button>
@@ -65,52 +80,63 @@
         </div>
         <div class="console">
           <div class="bar">
-            <strong><span class="logicon">▤</span> Session log</strong
-            ><span class="log-actions"><span id="msgCount">0 messages</span><button id="archive">Archives</button></span>
+            <strong><span class="logicon">▤</span> Execution log</strong
+            ><span class="log-actions"
+              ><span id="msgCount">0 steps</span
+              ><button id="archive">Archives</button></span
+            >
           </div>
           <div id="logs" aria-live="polite"></div>
         </div>
         <div class="runbar">
           <label
-            >Max messages
+            >Max steps
             <input id="max" type="number" min="1" max="200" value="12" /></label
-          ><button id="play">▶ &nbsp; Play session</button>
+          ><button id="play">▶ &nbsp; Run workflow</button>
         </div>
       </section>
       <aside class="inspect">
         <div class="panel-title">
           <span class="icon">☷</span>
-          <h2>Agent inspector</h2>
+          <h2>Skill inspector</h2>
         </div>
         <div id="ins"></div>
       </aside>
     </main>
     <dialog id="appOptions" aria-labelledby="optionsTitle">
-      <div class="bar"><strong id="optionsTitle">App options</strong><button id="closeOptions" aria-label="Close options">×</button></div>
+      <div class="bar">
+        <strong id="optionsTitle">App options</strong
+        ><button id="closeOptions" aria-label="Close options">×</button>
+      </div>
       <form id="optionsForm" class="form">
         <h3>Default model provider</h3>
         <div id="globalProvider"></div>
-        <p class="note">Agents set to “Use default” follow this choice.</p>
+        <p class="note">Skills set to “Use default” follow this choice.</p>
         <button type="submit" class="apply">✓ &nbsp; Save default</button>
       </form>
     </dialog>
-    <dialog id="noticeBoard" aria-labelledby="boardTitle">
-      <div class="bar"><strong id="boardTitle">Public notice board</strong><button id="closeBoard" aria-label="Close notice board">×</button></div>
-      <div class="board-body">
-        <p>Every agent checks the board at session start and after direct messages when notices are present.</p>
-        <label class="board-setting" for="boardLimit">Active notice limit for new sessions <input id="boardLimit" type="number" min="1" max="100" value="20"></label>
-        <section><h3 id="activeTitle">Active notices</h3><ul id="activeNotices"></ul></section>
-        <section><h3 id="expiringTitle">Expiring notices</h3><p>Overflow notices stay for two more whole-team checks. Every agent can copy them to memory before deletion.</p><ul id="expiringNotices"></ul></section>
+    <dialog id="briefDialog" aria-labelledby="briefTitle">
+      <div class="bar">
+        <strong id="briefTitle">Run brief</strong
+        ><button id="closeBrief" aria-label="Close brief">×</button>
       </div>
+      <form class="form" id="briefForm">
+        <label for="goal">What should this workflow produce?</label
+        ><textarea id="goal" required></textarea
+        ><button class="apply">Save brief</button>
+      </form>
     </dialog>
     <dialog id="archives" aria-labelledby="archiveTitle">
-      <div class="bar"><strong id="archiveTitle">Session archives</strong><button id="closeArchives" aria-label="Close archives">×</button></div>
-      <p>Download the conversation and its files together.</p>
+      <div class="bar">
+        <strong id="archiveTitle">Session archives</strong
+        ><button id="closeArchives" aria-label="Close archives">×</button>
+      </div>
+      <p>Download the execution trace, workflow and files together.</p>
       <ul id="savedSessions"></ul>
     </dialog>
     <footer>
-      <span><b>●</b> <span id="status">Ready to play</span></span
-      ><span>AGENT ARCADE &nbsp; / &nbsp; v1.0</span>
+      <span><b>●</b> <span id="status">Ready to run</span></span
+      ><span>SKILL ARCADE &nbsp; / &nbsp; v1.0</span>
     </footer>
     <script type="module" src="/app.js"></script>
   </body>

@@ -1,0 +1,4 @@
+node_modules/
+sessions/
+memory/
+.DS_Store

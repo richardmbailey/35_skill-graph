@@ -32,10 +32,10 @@ export function apiBase(address) {
   return url.href;
 }
 
-export function sessionAgent(agent, defaults) {
-  const choice = agent.providerMode === "custom" ? agent : defaults;
+export function sessionSkill(skill, defaults) {
+  const choice = skill.providerMode === "custom" ? skill : defaults;
   return {
-    ...agent,
+    ...skill,
     provider: choice.provider ?? "codex",
     localAddress: choice.localAddress ?? defaultProvider.localAddress,
     localModel: choice.localModel ?? "",

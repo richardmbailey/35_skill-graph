@@ -1,9 +1,9 @@
-import { apiBase, defaultProvider, sessionAgent } from "./provider-config.js";
-import { roles, plainType, art } from "./art.js";
+import { apiBase, defaultProvider, sessionSkill } from "./provider-config.js";
+import { templates, plainType, art } from "./art.js";
 import { graph } from "./graph.js";
 const $ = (s) => document.querySelector(s),
   field = $("#field"),
-  store = "agent-arcade-v1";
+  store = "skill-arcade-v1";
 const escape = (s) =>
   String(s).replace(
     /[&<>"']/g,
@@ -12,11 +12,26 @@ const escape = (s) =>
         c
       ],
   );
-function agent(type, x, y) {
+const definitions = await fetch("/api/skills").then((response) =>
+  response.json(),
+);
+const roles = templates.map(([name, category, color, slug]) => [
+  name,
+  category,
+  color,
+  definitions[slug],
+  "",
+]);
+const bundled = new Set(templates.map((template) => template[3]));
+for (const [slug, instructions] of Object.entries(definitions)) {
+  if (!bundled.has(slug))
+    roles.push([slug, "Markdown skill", "#d4e4df", instructions, ""]);
+}
+function skill(type, x, y) {
   const [name, , color, system, prompt] = roles[type];
   return {
     id: crypto.randomUUID(),
-    type,
+    type: type >= templates.length ? plainType : type,
     name,
     color,
     system,
@@ -24,24 +39,25 @@ function agent(type, x, y) {
     x,
     y,
     creativity: 60,
-    limit: 4000,
   };
 }
 function initial() {
-  const agents = [
-    agent(0, 0.5, 0.2),
-    agent(1, 0.22, 0.5),
-    agent(2, 0.78, 0.5),
-    agent(3, 0.5, 0.79),
+  const skills = [
+    skill(0, 0.5, 0.2),
+    skill(1, 0.22, 0.5),
+    skill(2, 0.78, 0.5),
+    skill(3, 0.5, 0.79),
   ];
   return {
-    agents,
+    skills,
+    entry: skills[0].id,
+    goal: "Build a small browser-based countdown timer with start, pause, and reset controls.",
     edges: [
-      [0, 1],
-      [0, 2],
-      [1, 3],
-      [2, 3],
-    ].map(([a, b]) => [agents[a].id, agents[b].id]),
+      [0, 1, ""],
+      [1, 2, ""],
+      [2, 1, "Needs revision"],
+      [2, 3, "Approved"],
+    ].map(([a, b, condition]) => [skills[a].id, skills[b].id, condition]),
     max: 12,
   };
 }
@@ -52,7 +68,7 @@ try {
 state ||= initial();
 state.providerDefaults = { ...defaultProvider, ...state.providerDefaults };
 const save = () => localStorage.setItem(store, JSON.stringify(state));
-let selected = state.agents[0]?.id,
+let selected = state.skills[0]?.id,
   tab = "Configure",
   mode = "select",
   start = null,
@@ -62,7 +78,7 @@ let selected = state.agents[0]?.id,
   run = null,
   current = null,
   total = 0;
-const get = (id) => state.agents.find((a) => a.id === id),
+const get = (id) => state.skills.find((a) => a.id === id),
   node = (id) => document.getElementById(id),
   draw = graph($("#wires"));
 function log(tag, message) {
@@ -84,7 +100,9 @@ function paths() {
   const w = field.clientWidth,
     h = field.clientHeight;
   let routes = [];
-  function route(a, b, color, hot) {
+  const labels = $("#routeLabels");
+  labels.replaceChildren();
+  function route(a, b, color, hot, condition) {
     const dx = b.x - a.x,
       dy = b.y - a.y;
     const horiz = Math.abs(dx) * w > Math.abs(dy) * h * 1.7;
@@ -97,18 +115,28 @@ function paths() {
       y2 = b.y * h - (horiz ? 0 : (sign * (ny?.offsetHeight || 0)) / 2);
     const mx = (x1 + x2) / 2,
       my = (y1 + y2) / 2;
+    const paired = state.edges.some((e) => e[0] === b.id && e[1] === a.id);
+    const bend = paired ? sign * 28 : 0;
+    if (condition) {
+      const label = document.createElement("span");
+      label.textContent = condition;
+      label.title = condition;
+      label.style.left = mx + (horiz ? 0 : bend * 0.75) + "px";
+      label.style.top = my + (horiz ? bend * 0.75 : 0) - 12 + "px";
+      labels.append(label);
+    }
     routes.push({
       points: [
         [x1, y1],
-        [horiz ? mx : x1, horiz ? y1 : my],
-        [horiz ? mx : x2, horiz ? y2 : my],
+        [horiz ? mx : x1 + bend, horiz ? y1 + bend : my],
+        [horiz ? mx : x2 + bend, horiz ? y2 + bend : my],
         [x2, y2],
       ],
       color,
       hot,
     });
   }
-  for (const [a, b] of state.edges)
+  for (const [a, b, condition] of state.edges)
     if (get(a) && get(b))
       route(
         get(a),
@@ -125,6 +153,7 @@ function paths() {
               "#67968a",
             ][get(b).type],
         current?.[0] === a && current[1] === b,
+        condition,
       );
   if (temp && start) route(get(start), temp, "#77608e", true);
   draw(w, h, routes);
@@ -132,19 +161,19 @@ function paths() {
 function render() {
   const area = $("#nodes");
   area.replaceChildren();
-  for (const a of state.agents) {
+  for (const a of state.skills) {
     const n = document.createElement("div");
     n.id = a.id;
     n.tabIndex = 0;
     n.className = "node" + (a.id === selected ? " selected" : "");
-    n.setAttribute("aria-label", a.name + " agent");
+    n.setAttribute("aria-label", a.name + " skill");
     n.style.cssText =
       "--card:" + a.color + ";left:" + a.x * 100 + "%;top:" + a.y * 100 + "%";
     n.innerHTML =
       '<canvas class="sprite"></canvas><strong>' +
       escape(a.name) +
       "</strong><small>" +
-      roles[a.type][1] +
+      (a.id === state.entry ? "▶ Entry" : roles[a.type][1]) +
       "</small>" +
       ["north", "east", "south", "west"]
         .map(
@@ -186,7 +215,7 @@ function render() {
     };
   }
   $("#counts").textContent =
-    state.agents.length + " agents · " + state.edges.length + " links";
+    state.skills.length + " skills · " + state.edges.length + " links";
   paths();
 }
 function pos(e) {
@@ -208,12 +237,12 @@ function connect(a, b) {
     status("Choose a different recipient");
     return;
   }
-  state.edges.push([a, b]);
+  state.edges.push([a, b, ""]);
   save();
   render();
   inspector();
   log("Link", get(a).name + " → " + get(b).name);
-  status("Ready to play");
+  status("Ready to run");
 }
 window.onpointermove = (e) => {
   if (!drag) return;
@@ -248,20 +277,21 @@ window.onpointercancel = () => {
 };
 function add(type, p) {
   if (run) return;
-  const a = agent(
+  const a = skill(
     type,
     Math.min(0.88, Math.max(0.12, p.x)),
     Math.min(0.84, Math.max(0.16, p.y)),
   );
-  const used = state.agents.map((a) => a.name);
+  const used = state.skills.map((a) => a.name);
   for (let i = 2; used.includes(a.name); i++) a.name = roles[type][0] + " " + i;
-  state.agents.push(a);
+  state.skills.push(a);
+  state.entry ||= a.id;
   selected = a.id;
   tab = "Configure";
   save();
   render();
   inspector();
-  log("Canvas", a.name + " joined the team.");
+  log("Canvas", a.name + " added to the flow.");
 }
 const pickerOrder = [
   plainType,
@@ -276,12 +306,12 @@ for (const i of pickerOrder) {
   el.style.setProperty("--card", color);
   el.innerHTML =
     '<canvas class="sprite"></canvas><span><strong>' +
-    name +
+    escape(name) +
     "</strong><small>" +
     role +
     '</small></span><span class="grip">⠿</span>';
-  art(el.querySelector("canvas"), i);
-  el.ondragstart = (e) => e.dataTransfer.setData("text/agent", String(i));
+  art(el.querySelector("canvas"), i >= templates.length ? plainType : i);
+  el.ondragstart = (e) => e.dataTransfer.setData("text/skill", String(i));
   el.onclick = () =>
     add(i, { x: 0.32 + Math.random() * 0.3, y: 0.36 + Math.random() * 0.3 });
   $("#roles").append(el);
@@ -289,7 +319,7 @@ for (const i of pickerOrder) {
 field.ondragover = (e) => e.preventDefault();
 field.ondrop = (e) => {
   e.preventDefault();
-  const t = e.dataTransfer.getData("text/agent");
+  const t = e.dataTransfer.getData("text/skill");
   if (/^\d+$/.test(t) && roles[Number(t)]) add(Number(t), pos(e));
 };
 function setMode(m) {
@@ -298,7 +328,7 @@ function setMode(m) {
   temp = null;
   $("#pointer").classList.toggle("on", m === "select");
   $("#link").classList.toggle("on", m === "link");
-  status(m === "link" ? "Select a sender, then a recipient" : "Ready to play");
+  status(m === "link" ? "Select a sender, then a recipient" : "Ready to run");
 }
 $("#pointer").onclick = () => setMode("select");
 $("#link").onclick = () => setMode("link");
@@ -312,18 +342,18 @@ $("#minus").onclick = () => zoom(-0.1);
 function providerControls(
   container,
   settings,
-  agentScope,
+  skillScope,
   onChange = () => {},
 ) {
-  const prefix = agentScope ? "agent" : "global";
+  const prefix = skillScope ? "skill" : "global";
   const choice =
-    settings.providerMode === "custom" || !agentScope
+    settings.providerMode === "custom" || !skillScope
       ? settings
       : state.providerDefaults;
-  const customSettings = agentScope && !settings.provider ? choice : settings;
+  const customSettings = skillScope && !settings.provider ? choice : settings;
   container.innerHTML =
-    (agentScope
-      ? '<fieldset class="provider-group"><legend>Model provider</legend><label><input type="radio" name="providerMode" value="default"> Use default</label><label><input type="radio" name="providerMode" value="custom"> Specify for this agent</label><small class="inherited"></small></fieldset>'
+    (skillScope
+      ? '<fieldset class="provider-group"><legend>Model provider</legend><label><input type="radio" name="providerMode" value="default"> Use default</label><label><input type="radio" name="providerMode" value="custom"> Specify for this skill</label><small class="inherited"></small></fieldset>'
       : "") +
     '<fieldset class="provider-group provider-choice"><legend>Provider</legend><label><input type="radio" name="' +
     prefix +
@@ -334,7 +364,7 @@ function providerControls(
     prefix +
     'Address">Local server address</label><input id="' +
     prefix +
-    'Address" type="text" placeholder="http://127.0.0.1:1234/v1"><small>The Agent Arcade server connects to this address.</small>' +
+    'Address" type="text" placeholder="http://127.0.0.1:1234/v1"><small>The Skill Arcade server connects to this address.</small>' +
     '<label for="' +
     prefix +
     'LocalModel">Local model ID (optional)</label><input id="' +
@@ -350,7 +380,7 @@ function providerControls(
       (customSettings.provider === "local" ? "local" : "codex") +
       "]",
   ).checked = true;
-  if (agentScope) {
+  if (skillScope) {
     container.querySelector(
       "input[name=providerMode][value=" +
         (settings.providerMode === "custom" ? "custom" : "default") +
@@ -364,7 +394,7 @@ function providerControls(
   }
   function read() {
     return {
-      providerMode: agentScope
+      providerMode: skillScope
         ? container.querySelector("input[name=providerMode]:checked").value
         : "custom",
       provider: controls.querySelector("input[type=radio]:checked").value,
@@ -378,7 +408,7 @@ function providerControls(
       inherit = value.providerMode === "default";
     controls.hidden = inherit;
     controls.disabled = inherit || !!run;
-    if (agentScope) container.querySelector(".inherited").hidden = !inherit;
+    if (skillScope) container.querySelector(".inherited").hidden = !inherit;
     const showLocal = !inherit && value.provider === "local";
     container.querySelector(".local-fields").hidden = !showLocal;
     address.disabled = model.disabled = !showLocal || !!run;
@@ -430,7 +460,7 @@ function inspector() {
   const a = get(selected),
     ins = $("#ins");
   if (!a) {
-    ins.textContent = "Add an agent to configure it.";
+    ins.textContent = "Add a skill to configure it.";
     return;
   }
   ins.innerHTML =
@@ -441,7 +471,7 @@ function inspector() {
     "</strong><small>" +
     roles[a.type][1] +
     '</small></div></div><div class="tabs">' +
-    ["Configure", "Memory", "Links"]
+    ["Configure", "Routes"]
       .map(
         (t) =>
           '<button class="' +
@@ -463,7 +493,7 @@ function inspector() {
   const form = ins.querySelector(".form");
   if (tab === "Configure") {
     form.innerHTML =
-      '<label for="name">Agent name</label><input type="text" id="name" required maxlength="100"><label for="system">System prompt</label><textarea id="system"></textarea><label for="prompt">Main prompt</label><textarea id="prompt"></textarea><div id="agentProvider"></div><div id="codexModelField"><label for="model">Codex model</label><input type="text" id="model" maxlength="100" placeholder="Local Codex default" title="Enter a model ID supported by your Codex CLI, or leave blank for its configured default."></div><label for="creativity">Creativity <span class="val">' +
+      '<label for="name">Skill name</label><input type="text" id="name" required maxlength="100"><label for="system">Skill instructions</label><textarea id="system"></textarea><label for="prompt">Step directions</label><textarea id="prompt"></textarea><div id="skillProvider"></div><div id="codexModelField"><label for="model">Codex model</label><input type="text" id="model" maxlength="100" placeholder="Local Codex default" title="Enter a model ID supported by your Codex CLI, or leave blank for its configured default."></div><label for="creativity">Creativity <span class="val">' +
       a.creativity +
       '%</span></label><input type="range" min="0" max="100" id="creativity"><div class="range-ends"><span>Precise</span><span>Imaginative</span></div><button class="apply">✓ &nbsp; Save changes</button>';
     for (const key of ["name", "system", "prompt", "creativity", "model"]) {
@@ -472,7 +502,7 @@ function inspector() {
       el.disabled = !!run;
     }
     const readProvider = providerControls(
-      $("#agentProvider"),
+      $("#skillProvider"),
       a,
       true,
       (provider) => {
@@ -486,7 +516,7 @@ function inspector() {
       const name = $("#name").value.trim();
       if (!name) {
         $("#name").focus();
-        status("Enter an agent name");
+        status("Enter a skill name");
         return;
       }
       const settings = readProvider();
@@ -503,54 +533,63 @@ function inspector() {
       status(a.name + " settings saved");
       log("Settings", a.name + " updated.");
     };
-  } else if (tab === "Memory") {
-    form.innerHTML =
-      '<label for="limit">Compaction limit <span class="val">' +
-      a.limit +
-      ' chars</span></label><input id="limit" type="range" min="500" max="16000" step="100"><p class="note">Older messages are summarized first. Recent messages stay in full when they fit.</p><label>Markdown memory</label><pre id="memoryText">Loading…</pre>';
-    const limit = $("#limit");
-    limit.value = a.limit;
-    limit.disabled = !!run;
-    limit.oninput = () => {
-      a.limit = +limit.value;
-      form.querySelector(".val").textContent = a.limit + " chars";
-      save();
-    };
-    const pre = $("#memoryText");
-    fetch("/api/memory/" + a.id)
-      .then((r) => r.json())
-      .then(
-        (d) =>
-          (pre.textContent =
-            d.text || "Memory is empty. Play a session to add messages."),
-      )
-      .catch(() => (pre.textContent = "Memory could not be loaded."));
   } else {
-    form.innerHTML = "<label>Outgoing links</label>";
-    const links = state.edges.filter((e) => e[0] === a.id);
-    if (!links.length) form.append("Drag a port to another agent to connect.");
-    for (const e of links) {
-      const b = document.createElement("button");
-      b.className = "smallbtn";
-      b.textContent = get(e[1]).name + " ×";
-      b.title = "Remove this link";
-      b.disabled = !!run;
-      b.onclick = () => {
-        state.edges = state.edges.filter((l) => l !== e);
+    const entry = document.createElement("button");
+    entry.className = "apply";
+    entry.textContent =
+      a.id === state.entry ? "▶ Entry skill" : "Set as entry skill";
+    entry.disabled = !!run || a.id === state.entry;
+    entry.onclick = () => {
+      state.entry = a.id;
+      save();
+      render();
+      inspector();
+    };
+    form.append(entry);
+    const label = document.createElement("h3");
+    label.textContent = "Outgoing routes";
+    form.append(label);
+    const links = state.edges.filter((edge) => edge[0] === a.id);
+    if (!links.length) form.append("The session finishes after this skill.");
+    for (const edge of links) {
+      const row = document.createElement("div"),
+        caption = document.createElement("label"),
+        condition = document.createElement("input"),
+        remove = document.createElement("button");
+      row.className = "route-row";
+      caption.textContent = "To " + get(edge[1]).name;
+      condition.type = "text";
+      condition.value = edge[2] || "";
+      condition.placeholder =
+        links.length === 1 ? "Always continue" : "When should this path run?";
+      condition.disabled = !!run;
+      condition.oninput = () => {
+        edge[2] = condition.value;
+        save();
+        paths();
+      };
+      remove.textContent = "Remove route";
+      remove.className = "smallbtn";
+      remove.disabled = !!run;
+      remove.onclick = () => {
+        state.edges = state.edges.filter((e) => e !== edge);
         save();
         render();
         inspector();
       };
-      form.append(b);
+      caption.append(condition);
+      row.append(caption, remove);
+      form.append(row);
     }
     const del = document.createElement("button");
     del.className = "apply";
-    del.textContent = "Remove agent";
+    del.textContent = "Remove skill";
     del.disabled = !!run;
     del.onclick = () => {
-      state.agents = state.agents.filter((n) => n !== a);
+      state.skills = state.skills.filter((n) => n !== a);
       state.edges = state.edges.filter((e) => !e.includes(a.id));
-      selected = state.agents[0]?.id;
+      selected = state.skills[0]?.id;
+      if (state.entry === a.id) state.entry = selected;
       save();
       render();
       inspector();
@@ -578,224 +617,101 @@ function bubble(a, text) {
   b.textContent = text;
   node(a.id).append(b);
 }
-state.boardLimit ??= 20;
-let board = { turn: 0, limit: state.boardLimit, active: [], expiring: [] };
-function renderBoard() {
-  $("#boardCount").textContent = board.active.length + board.expiring.length;
-  $("#activeTitle").textContent =
-    "Active notices · " + board.active.length + " / " + board.limit;
-  $("#expiringTitle").textContent =
-    "Expiring notices · " + board.expiring.length;
-  for (const [kind, posts] of [
-    ["active", board.active],
-    ["expiring", board.expiring],
-  ]) {
-    const list = $("#" + kind + "Notices");
-    list.replaceChildren();
-    if (!posts.length) {
-      const empty = document.createElement("li");
-      empty.className = "empty-notices";
-      empty.textContent =
-        kind === "active"
-          ? "No active notices."
-          : "No notices awaiting deletion.";
-      list.append(empty);
-    }
-    for (const post of posts) {
-      const row = document.createElement("li");
-      const byline = document.createElement("strong");
-      const text = document.createElement("p");
-      byline.textContent = post.author + " · notice #" + post.id;
-      text.textContent = post.text;
-      row.append(byline, text);
-      if (post.expires) {
-        const countdown = document.createElement("small");
-        const left = post.expires - (board.checks ?? board.turn);
-        countdown.textContent =
-          "Deleted after " +
-          left +
-          (board.checks === undefined ? " more turn" : " more team check") +
-          (left === 1 ? "" : "s");
-        row.append(countdown);
-      }
-      list.append(row);
-    }
-  }
-}
-async function refreshBoard() {
-  const id = state.lastSession;
-  if (!id) return;
-  try {
-    const res = await fetch("/api/sessions/" + id + "/board");
-    if (!res.ok) throw Error("Could not load the saved notice board.");
-    const saved = await res.json();
-    if (
-      id === state.lastSession &&
-      (saved.turn > board.turn ||
-        (saved.turn === board.turn &&
-          (saved.checks ?? 0) >= (board.checks ?? 0)))
-    ) {
-      board = saved;
-      renderBoard();
-    }
-  } catch (error) {
-    status(error.message);
-  }
-}
-$("#boardLimit").value = state.boardLimit;
-$("#boardLimit").onchange = (event) => {
-  const input = event.target;
-  state.boardLimit = Math.max(
-    1,
-    Math.min(100, Math.round(Number(input.value)) || 20),
-  );
-  input.value = state.boardLimit;
-  if (!state.lastSession) board.limit = state.boardLimit;
+$("#editGoal").onclick = () => {
+  $("#goal").value = state.goal;
+  $("#goal").disabled = !!run;
+  $("#briefForm button").disabled = !!run;
+  $("#briefDialog").showModal();
+};
+$("#closeBrief").onclick = () => $("#briefDialog").close();
+$("#briefForm").onsubmit = (e) => {
+  e.preventDefault();
+  const goal = $("#goal").value.trim();
+  if (!goal || run) return;
+  state.goal = goal;
   save();
-  renderBoard();
+  $("#briefDialog").close();
 };
-$("#openBoard").onclick = () => {
-  $("#noticeBoard").showModal();
-  refreshBoard();
-};
-$("#closeBoard").onclick = () => $("#noticeBoard").close();
-renderBoard();
-refreshBoard();
 $("#max").value = state.max;
 $("#max").onchange = (e) => {
   state.max = Math.max(1, Math.min(200, Math.round(+e.target.value) || 12));
   e.target.value = state.max;
   save();
 };
-async function teamBoardCheck(session, signal) {
-  status("Team board check · " + state.agents.length + " agents");
-  const response = await fetch("/api/board-check", {
+async function post(endpoint, body, signal) {
+  const response = await fetch(endpoint, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ session, expectedTurn: total }),
+    body: JSON.stringify(body),
     signal,
   });
-  const result = await response.json();
-  if (!response.ok) throw Error(result.error);
-  const posted = result.board.nextId - board.nextId;
-  board = result.board;
-  renderBoard();
-  log(
-    "Board",
-    "All " +
-      state.agents.length +
-      " agents checked · " +
-      posted +
-      (posted === 1 ? " new notice." : " new notices."),
-  );
-  if (tab === "Memory") inspector();
+  const data = await response.json();
+  if (!response.ok) throw Error(data.error);
+  return data;
 }
 $("#play").onclick = async () => {
   if (run) {
     run.abort();
     return;
   }
-  if (!state.agents.length) {
-    status("Add an agent before playing");
+  if (!state.entry) {
+    status("Add an entry skill to run");
     return;
   }
   run = new AbortController();
   const signal = run.signal;
-  $("#play").textContent = "■  Stop session";
+  $("#play").textContent = "■ Stop run";
   $("#max").disabled = true;
   total = 0;
-  $("#msgCount").textContent = "0 messages";
+  $("#msgCount").textContent = "0 steps";
   inspector();
-  const roster = state.agents.map((agent) =>
-    sessionAgent(agent, state.providerDefaults),
-  );
-  const sessionAgents = new Map(roster.map((agent) => [agent.id, agent]));
-  const turns = new Map();
-  let next = selected;
-  log("Session", "Session started.");
   try {
-    const response = await fetch("/api/sessions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        boardLimit: state.boardLimit,
-        agents: roster,
-      }),
-      signal,
-    });
-    const session = await response.json();
-    if (!response.ok) throw Error(session.error);
-    state.lastSession = session.id;
-    board = session.board;
-    renderBoard();
-    save();
-    await teamBoardCheck(session.id, signal);
-    while (state.edges.length && total < state.max && !signal.aborted) {
-      const min = Math.min(...state.edges.map((e) => turns.get(e) || 0));
-      const available = state.edges.filter((e) => (turns.get(e) || 0) === min),
-        edge = available.find((e) => e[0] === next) || available[0];
-      turns.set(edge, min + 1);
-      const from = sessionAgents.get(edge[0]),
-        to = sessionAgents.get(edge[1]);
-      current = edge;
-      paths();
-      bubble(from, "··· → " + to.name);
-      status(from.name + " is talking to " + to.name);
-      const res = await fetch("/api/turn", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          from,
-          to,
-          session: session.id,
-          expectedTurn: total,
-        }),
+    const definition = {
+      skills: state.skills.map((skill) =>
+        sessionSkill(skill, state.providerDefaults),
+      ),
+      edges: state.edges,
+      entry: state.entry,
+      goal: state.goal,
+      max: state.max,
+    };
+    const session = await post("/api/sessions", definition, signal);
+    let next = state.entry;
+    log("Run", state.goal);
+    while (next) {
+      const skill = get(next);
+      bubble(skill, "Working…");
+      status("Running " + skill.name);
+      const step = await post(
+        "/api/step",
+        { session: session.id, expectedStep: total },
         signal,
-      });
-      const data = await res.json();
-      if (!res.ok) throw Error(data.error);
-      board = data.board;
-      renderBoard();
-      total++;
-      $("#msgCount").textContent =
-        total + " message" + (total === 1 ? "" : "s");
-      bubble(
-        from,
-        data.message.slice(0, 115) + (data.message.length > 115 ? "…" : ""),
       );
-      log(from.name + " → " + to.name, data.message);
-      if (data.files.length) log("Files", data.files.join(", "));
-      next = to.id;
-      if (tab === "Memory") inspector();
-      await new Promise((r) => setTimeout(r, 1400));
-      if (!signal.aborted && (board.active.length || board.expiring.length)) {
-        bubble(null);
-        current = null;
-        paths();
-        await teamBoardCheck(session.id, signal);
-      }
+      total = step.number;
+      $("#msgCount").textContent = total + (total === 1 ? " step" : " steps");
+      log(skill.name, step.message);
+      if (step.files.length) log("Files", step.files.join(", "));
+      current = step.next ? [next, step.next] : null;
+      paths();
+      bubble(skill, step.message.slice(0, 90));
+      if (step.next) log("Route", skill.name + " → " + get(step.next).name);
+      next = step.next;
+      if (!next) {
+        const end = step.limited ? "Step limit reached" : "Workflow complete";
+        status(end);
+        log("Run", end);
+      } else await new Promise((r) => setTimeout(r, 500));
+      signal.throwIfAborted();
     }
-    status(signal.aborted ? "Session stopped" : "Session complete");
-    log(
-      "Session",
-      signal.aborted
-        ? "Stopped."
-        : state.edges.length
-          ? "Message limit reached."
-          : "Opening board check complete. No direct links.",
-    );
-  } catch (e) {
-    status(signal.aborted ? "Session stopped" : "Session paused · check log");
-    log(
-      signal.aborted ? "Session" : "Error",
-      signal.aborted ? "Stopped." : e.message,
-    );
+  } catch (error) {
+    status(signal.aborted ? "Run stopped" : "Run paused · check log");
+    log("Run", signal.aborted ? "Stopped" : error.message);
   } finally {
     run = null;
     current = null;
     bubble(null);
     paths();
-    $("#play").innerHTML = "▶ &nbsp; Play session";
+    $("#play").textContent = "▶ Run workflow";
     $("#max").disabled = false;
     inspector();
   }
@@ -806,8 +722,8 @@ setMode("select");
 render();
 inspector();
 new ResizeObserver(paths).observe(field);
-log("System", "Playground initialized.");
-log("Canvas", state.agents.length + " agents connected to the workspace.");
+log("System", "Flow studio ready.");
+log("Canvas", state.skills.length + " skills on the canvas.");
 
 $("#archive").onclick = async () => {
   const dialog = $("#archives"),
@@ -820,7 +736,7 @@ $("#archive").onclick = async () => {
     const { sessions } = await res.json();
     list.replaceChildren();
     if (!sessions.length)
-      list.textContent = "Play a session to start an archive.";
+      list.textContent = "Run a workflow to create an archive.";
     for (const id of sessions) {
       const row = document.createElement("li"),
         link = document.createElement("a");

@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { apiBase } from "./public/provider-config.js";
 
 const schemas = new Map();
-for (const file of ["turn-schema.json", "board-check-schema.json"]) {
+for (const file of ["step-schema.json"]) {
   schemas.set(
     file,
     JSON.parse(await readFile(new URL(file, import.meta.url), "utf8")),
@@ -27,7 +27,7 @@ export async function localReply(agent, prompt, signal, schemaFile) {
       throw Error(
         "Cannot reach the local model server at " +
           base +
-          " from Agent Arcade.",
+          " from Skill Arcade.",
       );
     }
   }
@@ -49,7 +49,7 @@ export async function localReply(agent, prompt, signal, schemaFile) {
       {
         role: "system",
         content:
-          "Return exactly one JSON object matching this schema. Use empty arrays and an empty boardPost when appropriate.\n" +
+          "Return exactly one JSON object matching this schema. Use an empty files array when no files change.\n" +
           JSON.stringify(schema),
       },
       { role: "user", content: prompt },
@@ -57,7 +57,7 @@ export async function localReply(agent, prompt, signal, schemaFile) {
     response_format: {
       type: "json_schema",
       json_schema: {
-        name: schemaFile === "turn-schema.json" ? "agent_turn" : "board_check",
+        name: "skill_step",
         strict: true,
         schema,
       },
@@ -103,17 +103,6 @@ export async function localReply(agent, prompt, signal, schemaFile) {
     throw Error(
       "The local model did not return the JSON required for this turn.",
     );
-  }
-  if (
-    typeof reply?.boardPost !== "string" ||
-    !Array.isArray(reply.rememberNotices) ||
-    !reply.rememberNotices.every(Number.isInteger) ||
-    (schemaFile === "turn-schema.json" &&
-      (typeof reply.message !== "string" ||
-        !reply.message.trim() ||
-        !Array.isArray(reply.files)))
-  ) {
-    throw Error("The local model response is missing required turn fields.");
   }
   return reply;
 }

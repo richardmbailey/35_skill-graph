@@ -4,8 +4,7 @@
   "required": [
     "message",
     "files",
-    "boardPost",
-    "rememberNotices"
+    "nextSkill"
   ],
   "properties": {
     "message": {
@@ -38,14 +37,8 @@
         }
       }
     },
-    "boardPost": {
+    "nextSkill": {
       "type": "string"
-    },
-    "rememberNotices": {
-      "type": "array",
-      "items": {
-        "type": "integer"
-      }
     }
   }
 }
