@@ -1,9 +1,39 @@
-import { apiBase, defaultProvider, sessionSkill } from "./provider-config.js";
+import { apiBase, codexLocalProviders, defaultCodexLocalProvider, defaultProvider, isCodexProvider, isControlBlock, isHumanReview, isIfBlock, isPromptMessage, reviewResponseLimit, reviewResponseModes, sessionSkill, skillProvider, usesSkillOutcome } from "./provider-config.js";
 import { templates, plainType, art } from "./art.js";
 import { graph } from "./graph.js";
+import { fitCanvasAxis, maximumZoom, minimumZoom, nextZoom } from "./canvas-geometry.js";
+import { enableLogResize } from "./pane-layout.js";
+import { promptDetails } from "./prompt-view.js";
 const $ = (s) => document.querySelector(s),
   field = $("#field"),
+  canvasWorld = $("#world"),
   store = "skill-arcade-v1";
+const sidebarTabs = [...$("#sidebarTabs").querySelectorAll('[role="tab"]')];
+const sidebarPreference = "skill-graph-sidebar-view";
+function selectSidebarTab(active) {
+  for (const tab of sidebarTabs) {
+    const selected = tab === active;
+    tab.setAttribute("aria-selected", selected);
+    tab.tabIndex = selected ? 0 : -1;
+    document.getElementById(tab.getAttribute("aria-controls")).hidden = !selected;
+  }
+  sessionStorage.setItem(sidebarPreference, active.id);
+}
+selectSidebarTab(sidebarTabs.find((tab) => tab.id === sessionStorage.getItem(sidebarPreference)) ?? sidebarTabs[0]);
+sidebarTabs.forEach((tab, index) => {
+  tab.onclick = () => selectSidebarTab(tab);
+  tab.onkeydown = (event) => {
+    let next;
+    if (event.key === "ArrowLeft") next = (index + sidebarTabs.length - 1) % sidebarTabs.length;
+    else if (event.key === "ArrowRight") next = (index + 1) % sidebarTabs.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = sidebarTabs.length - 1;
+    else return;
+    event.preventDefault();
+    selectSidebarTab(sidebarTabs[next]);
+    sidebarTabs[next].focus();
+  };
+});
 const escape = (s) =>
   String(s).replace(
     /[&<>"']/g,
@@ -22,22 +52,36 @@ const roles = templates.map(([name, category, color, slug]) => [
   definitions[slug],
   "",
 ]);
+const promptType = roles.push(["Prompt message", "Append text", "#d5efbd"]) - 1;
+const ifType = roles.push(["If", "Branch on outcome", "#f8df92"]) - 1;
+const reviewType = roles.push(["Human review", "Pause for a decision", "#c7e1ee"]) - 1;
+const promptIcon = '<span class="prompt-icon" aria-hidden="true"></span>';
+const ifIcon = '<span class="if-icon" aria-hidden="true"></span>';
+const reviewIcon = '<span class="review-icon" aria-hidden="true"></span>';
+const outcomeLabels = { pass: "Pass", fail: "Fail" };
 const bundled = new Set(templates.map((template) => template[3]));
 for (const [slug, instructions] of Object.entries(definitions)) {
   if (!bundled.has(slug))
     roles.push([slug, "Markdown skill", "#d4e4df", instructions, ""]);
 }
 function skill(type, x, y) {
-  const [name, , color, system, prompt] = roles[type];
-  return {
+  const [name, , color, system, prompt, installed] = roles[type];
+  const block = {
     id: crypto.randomUUID(),
-    type: type >= templates.length ? plainType : type,
     name,
     color,
-    system,
-    prompt,
     x,
     y,
+  };
+  if (type === promptType) return { ...block, kind: "prompt-message", prompt: "" };
+  if (type === ifType) return { ...block, kind: "if", prompt: "", auditFolder: ".suite-audit-state" };
+  if (type === reviewType) return { ...block, kind: "human-review", prompt: "", responseMode: "optional" };
+  return {
+    ...block,
+    type: type >= templates.length ? plainType : type,
+    system,
+    prompt,
+    ...(installed ? { skillPath: installed.path } : {}),
     creativity: 60,
   };
 }
@@ -58,71 +102,113 @@ function initial() {
       [2, 1, "Needs revision"],
       [2, 3, "Approved"],
     ].map(([a, b, condition]) => [skills[a].id, skills[b].id, condition]),
-    max: 12,
+    max: Number($("#max").defaultValue),
   };
 }
 let state;
 try {
   state = JSON.parse(localStorage.getItem(store));
 } catch {}
+const existingDraft = Boolean(state);
 state ||= initial();
+const initialPromptNode = {
+  id: "initial-prompt",
+  name: "Initial prompt",
+  x: 0.17,
+  y: 0.17,
+  color: "#d5efbd",
+};
+state.initialPrompt ||= { ...initialPromptNode };
 state.providerDefaults = { ...defaultProvider, ...state.providerDefaults };
-const save = () => localStorage.setItem(store, JSON.stringify(state));
-let selected = state.skills[0]?.id,
+state.workflow ||= { id: null, revision: 0, name: "", saved: existingDraft ? null : workflowFingerprint("", workflowDefinition()) };
+function save() {
+  localStorage.setItem(store, JSON.stringify(state));
+  syncWorkflowControls();
+}
+let selected = state.initialPrompt.id,
   tab = "Configure",
   mode = "select",
   start = null,
   drag = null,
   temp = null,
   scale = 1,
+  effectiveScale = 1,
   run = null,
   current = null,
   total = 0;
-const get = (id) => state.skills.find((a) => a.id === id),
+let workflowBusy = false, inspectorEdited = false;
+const resumeUrl = new URL(location.href);
+let resumeId = resumeUrl.searchParams.get("resume");
+const get = (id) => id === state.initialPrompt.id ? state.initialPrompt : state.skills.find((a) => a.id === id),
   node = (id) => document.getElementById(id),
   draw = graph($("#wires"));
-function log(tag, message) {
+const category = (a) => isIfBlock(a) ? roles[ifType][1] : isPromptMessage(a) ? roles[promptType][1] : isHumanReview(a) ? roles[reviewType][1] : a.skillPath ? "Installed Codex skill" : roles[a.type][1];
+const blockIcon = (a) => isIfBlock(a) ? ifIcon : isPromptMessage(a) ? promptIcon : isHumanReview(a) ? reviewIcon : '<canvas class="sprite"></canvas>';
+function log(tag, message, input, multiline = false) {
   const row = document.createElement("div");
   row.className = "entry";
   row.innerHTML =
-    "<time>" +
+    '<time class="entry-time">' +
     new Date().toLocaleTimeString("en-GB") +
     '</time><span class="tag">' +
     escape(tag) +
-    "</span><span>" +
-    escape(message) +
-    "</span>";
+    '</span><div class="entry-content"><span></span></div>';
+  const content = row.querySelector(".entry-content");
+  const text = content.querySelector("span");
+  text.textContent = message;
+  text.classList.toggle("multiline", multiline);
+  const viewer = input ? promptDetails(input) : null;
+  if (viewer) content.append(viewer.details);
   $("#logs").append(row);
   $("#logs").scrollTop = $("#logs").scrollHeight;
+  return (updated) => {
+    text.textContent = updated;
+    viewer?.refresh();
+  };
+}
+function logStep(block, message, session, number) {
+  const control = isControlBlock(block);
+  return log(block.name, message, control ? undefined : { session, number }, control);
+}
+function logInitialPrompt(flow, session) {
+  const input = flow.skills.some((skill) => !isControlBlock(skill) && isCodexProvider(skill.provider)) ? { session, number: 0 } : undefined;
+  log("Initial prompt", flow.goal, input);
 }
 const status = (t) => ($("#status").textContent = t);
 function paths() {
-  const w = field.clientWidth,
-    h = field.clientHeight;
-  let routes = [];
+  const viewport = field.getBoundingClientRect();
+  const routes = [];
+  const positions = new Map([...$("#nodes").children].map((element) => {
+    const rect = element.getBoundingClientRect();
+    return [element.id, {
+      id: element.id,
+      x: rect.left - viewport.left + rect.width / 2,
+      y: rect.top - viewport.top + rect.height / 2,
+      width: rect.width,
+      height: rect.height,
+    }];
+  }));
   const labels = $("#routeLabels");
   labels.replaceChildren();
   function route(a, b, color, hot, condition) {
     const dx = b.x - a.x,
       dy = b.y - a.y;
-    const horiz = Math.abs(dx) * w > Math.abs(dy) * h * 1.7;
-    const nx = node(a.id),
-      ny = node(b.id);
+    const horiz = Math.abs(dx) > Math.abs(dy) * 1.7;
     const sign = Math.sign(horiz ? dx : dy) || 1;
-    const x1 = a.x * w + (horiz ? (sign * (nx?.offsetWidth || 0)) / 2 : 0),
-      y1 = a.y * h + (horiz ? 0 : (sign * (nx?.offsetHeight || 0)) / 2);
-    const x2 = b.x * w - (horiz ? (sign * (ny?.offsetWidth || 0)) / 2 : 0),
-      y2 = b.y * h - (horiz ? 0 : (sign * (ny?.offsetHeight || 0)) / 2);
+    const x1 = a.x + (horiz ? sign * a.width / 2 : 0),
+      y1 = a.y + (horiz ? 0 : sign * a.height / 2);
+    const x2 = b.x - (horiz ? sign * b.width / 2 : 0),
+      y2 = b.y - (horiz ? 0 : sign * b.height / 2);
     const mx = (x1 + x2) / 2,
       my = (y1 + y2) / 2;
     const paired = state.edges.some((e) => e[0] === b.id && e[1] === a.id);
-    const bend = paired ? sign * 28 : 0;
+    const bend = paired ? sign * 28 * effectiveScale : 0;
     if (condition) {
       const label = document.createElement("span");
       label.textContent = condition;
       label.title = condition;
       label.style.left = mx + (horiz ? 0 : bend * 0.75) + "px";
-      label.style.top = my + (horiz ? bend * 0.75 : 0) - 12 + "px";
+      label.style.top = my + (horiz ? bend * 0.75 : 0) - 12 * effectiveScale + "px";
       labels.append(label);
     }
     routes.push({
@@ -137,10 +223,10 @@ function paths() {
     });
   }
   for (const [a, b, condition] of state.edges)
-    if (get(a) && get(b))
+    if (positions.has(a) && positions.has(b))
       route(
-        get(a),
-        get(b),
+        positions.get(a),
+        positions.get(b),
         current?.[0] === a && current[1] === b
           ? "#814ec8"
           : [
@@ -151,30 +237,33 @@ function paths() {
               "#789db6",
               "#b8a359",
               "#67968a",
-            ][get(b).type],
+            ][get(b).type] ?? "#67968a",
         current?.[0] === a && current[1] === b,
-        condition,
+        isIfBlock(get(a)) && !usesSkillOutcome(get(a)) ? outcomeLabels[condition] : condition,
       );
-  if (temp && start) route(get(start), temp, "#77608e", true);
-  draw(w, h, routes);
+  const entry = positions.get(state.entry);
+  if (entry) route(positions.get(state.initialPrompt.id), entry, "#67968a", false, "");
+  if (temp && positions.has(start)) route(positions.get(start), { ...temp, width: 0, height: 0 }, "#77608e", true);
+  draw(field.clientWidth, field.clientHeight, routes, effectiveScale);
 }
 function render() {
   const area = $("#nodes");
   area.replaceChildren();
-  for (const a of state.skills) {
+  for (const a of [state.initialPrompt, ...state.skills]) {
+    const opening = a === state.initialPrompt;
+    const control = isControlBlock(a);
     const n = document.createElement("div");
     n.id = a.id;
     n.tabIndex = 0;
-    n.className = "node" + (a.id === selected ? " selected" : "");
-    n.setAttribute("aria-label", a.name + " skill");
+    n.className = "node" + (opening ? " initial-prompt" : control ? " control-block" : "") + (a.id === selected ? " selected" : "");
+    n.setAttribute("aria-label", a.name + (opening || control ? "" : " skill"));
     n.style.cssText =
       "--card:" + a.color + ";left:" + a.x * 100 + "%;top:" + a.y * 100 + "%";
     n.innerHTML =
-      '<canvas class="sprite"></canvas><strong>' +
+      (opening ? "" : blockIcon(a)) + "<strong>" +
       escape(a.name) +
-      "</strong><small>" +
-      (a.id === state.entry ? "▶ Entry" : roles[a.type][1]) +
-      "</small>" +
+      "</strong>" +
+      (opening ? "" : "<small>" + (a.id === state.entry ? (control ? "▶ First step" : "▶ First skill") : category(a)) + "</small>") +
       ["north", "east", "south", "west"]
         .map(
           (p) =>
@@ -185,7 +274,7 @@ function render() {
             '"></button>',
         )
         .join("");
-    art(n.querySelector("canvas"), a.type);
+    if (!opening && !control) art(n.querySelector("canvas"), a.type);
     area.append(n);
     n.onkeydown = (e) => {
       if (e.key === "Enter") select(a.id);
@@ -193,7 +282,6 @@ function render() {
     n.onpointerdown = (e) => {
       if (run) return;
       e.preventDefault();
-      const p = pos(e);
       if (mode === "link" && !e.target.classList.contains("port")) {
         if (start) {
           connect(start, a.id);
@@ -206,24 +294,54 @@ function render() {
       }
       if (e.target.classList.contains("port")) {
         start = a.id;
-        temp = p;
+        temp = canvasPoint(e);
         drag = { wire: true };
         return;
       }
       select(a.id);
-      drag = { id: a.id, dx: p.x - a.x, dy: p.y - a.y };
+      const bounds = n.getBoundingClientRect();
+      drag = { id: a.id, dx: e.clientX - bounds.left - bounds.width / 2, dy: e.clientY - bounds.top - bounds.height / 2 };
     };
   }
-  $("#counts").textContent =
-    state.skills.length + " skills · " + state.edges.length + " links";
+  const blocks = state.skills.length;
+  const links = state.edges.length + Number(Boolean(state.entry));
+  const noun = state.skills.some(isControlBlock) ? "block" : "skill";
+  $("#counts").textContent = `${blocks} ${noun}${blocks === 1 ? "" : "s"} · ${links} link${links === 1 ? "" : "s"}`;
+  placeNodes();
   paths();
 }
+function canvasPoint(e) {
+  const bounds = field.getBoundingClientRect();
+  return { x: e.clientX - bounds.left, y: e.clientY - bounds.top };
+}
 function pos(e) {
-  const r = $("#world").getBoundingClientRect();
+  const r = canvasWorld.getBoundingClientRect();
   return {
     x: (e.clientX - r.left) / r.width,
     y: (e.clientY - r.top) / r.height,
   };
+}
+function fittedNodePosition(point, element, viewport, world) {
+  const portClearance = 7;
+  const insetX = (element.offsetWidth / 2 + portClearance) * effectiveScale;
+  const insetY = (element.offsetHeight / 2 + portClearance) * effectiveScale;
+  return {
+    x: fitCanvasAxis(point.x, world.left, world.width, viewport.left, viewport.width, insetX),
+    y: fitCanvasAxis(point.y, world.top, world.height, viewport.top, viewport.height, insetY),
+  };
+}
+function setNodePosition(element, point) {
+  element.style.left = point.x * 100 + "%";
+  element.style.top = point.y * 100 + "%";
+}
+function placeNodes() {
+  const viewport = field.getBoundingClientRect();
+  const world = canvasWorld.getBoundingClientRect();
+  if (!world.width || !world.height) return;
+  for (const block of [state.initialPrompt, ...state.skills]) {
+    const element = node(block.id);
+    setNodePosition(element, fittedNodePosition(block, element, viewport, world));
+  }
 }
 function select(id) {
   selected = id;
@@ -233,11 +351,37 @@ function select(id) {
   inspector();
 }
 function connect(a, b) {
+  if (b === state.initialPrompt.id) {
+    status("The initial prompt starts the workflow");
+    return;
+  }
+  if (a === state.initialPrompt.id) {
+    state.entry = b;
+    save();
+    render();
+    inspector();
+    log("Link", "Initial prompt → " + get(b).name);
+    status("Ready to run");
+    return;
+  }
   if (a === b || state.edges.some(([x, y]) => x === a && y === b)) {
     status("Choose a different recipient");
     return;
   }
-  state.edges.push([a, b, ""]);
+  if (isPromptMessage(get(a)) && state.edges.some(([from]) => from === a)) {
+    status("Remove the Prompt message’s existing route first");
+    return;
+  }
+  let condition = "";
+  if (isIfBlock(get(a)) && !usesSkillOutcome(get(a))) {
+    const used = new Set(state.edges.filter(([from]) => from === a).map((edge) => edge[2]));
+    condition = Object.keys(outcomeLabels).find((outcome) => !used.has(outcome));
+    if (!condition) {
+      status("An If block already has Pass and Fail routes");
+      return;
+    }
+  }
+  state.edges.push([a, b, condition]);
   save();
   render();
   inspector();
@@ -246,14 +390,13 @@ function connect(a, b) {
 }
 window.onpointermove = (e) => {
   if (!drag) return;
-  const p = pos(e);
-  if (drag.wire) temp = p;
+  if (drag.wire) temp = canvasPoint(e);
   else {
     const a = get(drag.id);
-    a.x = Math.min(0.91, Math.max(0.09, p.x - drag.dx));
-    a.y = Math.min(0.85, Math.max(0.15, p.y - drag.dy));
-    node(a.id).style.left = a.x * 100 + "%";
-    node(a.id).style.top = a.y * 100 + "%";
+    const element = node(a.id);
+    const point = pos({ clientX: e.clientX - drag.dx, clientY: e.clientY - drag.dy });
+    Object.assign(a, fittedNodePosition(point, element, field.getBoundingClientRect(), canvasWorld.getBoundingClientRect()));
+    setNodePosition(element, a);
   }
   paths();
 };
@@ -277,45 +420,68 @@ window.onpointercancel = () => {
 };
 function add(type, p) {
   if (run) return;
-  const a = skill(
-    type,
-    Math.min(0.88, Math.max(0.12, p.x)),
-    Math.min(0.84, Math.max(0.16, p.y)),
-  );
+  const a = skill(type, p.x, p.y);
   const used = state.skills.map((a) => a.name);
   for (let i = 2; used.includes(a.name); i++) a.name = roles[type][0] + " " + i;
   state.skills.push(a);
   state.entry ||= a.id;
   selected = a.id;
   tab = "Configure";
-  save();
   render();
+  Object.assign(a, fittedNodePosition(a, node(a.id), field.getBoundingClientRect(), canvasWorld.getBoundingClientRect()));
+  save();
   inspector();
   log("Canvas", a.name + " added to the flow.");
 }
 const pickerOrder = [
+  promptType,
+  ifType,
+  reviewType,
   plainType,
-  ...Array.from(roles.keys()).filter((type) => type !== plainType),
+  ...Array.from(roles.keys()).filter((type) => ![plainType, promptType, ifType, reviewType].includes(type)),
 ];
-for (const i of pickerOrder) {
-  const [name, role, color] = roles[i];
+function addToLibrary(i) {
+  const [name, role, color, , , installed] = roles[i];
   const el = document.createElement("button");
   el.className = "role";
   el.draggable = true;
-  el.title = "Drag or click to add " + name;
+  el.title = installed?.description || "Drag or click to add " + name;
+  el.dataset.search = [name, role, installed?.description].join(" ").toLowerCase();
   el.style.setProperty("--card", color);
   el.innerHTML =
-    '<canvas class="sprite"></canvas><span><strong>' +
+    (i === ifType ? ifIcon : i === promptType ? promptIcon : i === reviewType ? reviewIcon : '<canvas class="sprite"></canvas>') + '<span><strong>' +
     escape(name) +
     "</strong><small>" +
     role +
     '</small></span><span class="grip">⠿</span>';
-  art(el.querySelector("canvas"), i >= templates.length ? plainType : i);
+  if (el.querySelector("canvas")) art(el.querySelector("canvas"), i >= templates.length ? plainType : i);
   el.ondragstart = (e) => e.dataTransfer.setData("text/skill", String(i));
   el.onclick = () =>
     add(i, { x: 0.32 + Math.random() * 0.3, y: 0.36 + Math.random() * 0.3 });
   $("#roles").append(el);
 }
+pickerOrder.forEach(addToLibrary);
+function filterLibrary() {
+  const query = $("#skillSearch").value.trim().toLowerCase();
+  for (const el of $("#roles").children) el.hidden = !el.dataset.search.includes(query);
+}
+$("#skillSearch").oninput = filterLibrary;
+async function loadInstalledSkills() {
+  const status = $("#skillCatalogStatus");
+  try {
+    const response = await fetch("/api/installed-skills");
+    if (!response.ok) throw Error("Installed skills could not be loaded. Check Codex and reload.");
+    for (const installed of await response.json()) {
+      roles.push([installed.name, "Installed Codex skill", "#d4e4df", undefined, "", installed]);
+      addToLibrary(roles.length - 1);
+    }
+    status.hidden = true;
+    filterLibrary();
+  } catch (error) {
+    status.textContent = error.message;
+  }
+}
+loadInstalledSkills();
 field.ondragover = (e) => e.preventDefault();
 field.ondrop = (e) => {
   e.preventDefault();
@@ -333,9 +499,20 @@ function setMode(m) {
 $("#pointer").onclick = () => setMode("select");
 $("#link").onclick = () => setMode("link");
 function zoom(delta) {
-  scale = Math.min(1.5, Math.max(0.5, Math.round((scale + delta) * 10) / 10));
-  $("#world").style.transform = "scale(" + scale + ")";
-  $("#percent").textContent = Math.round(scale * 100) + "%";
+  scale = nextZoom(scale, delta);
+  sizeCanvas();
+}
+function sizeCanvas() {
+  const height = Math.max(300, field.clientHeight);
+  effectiveScale = Math.max(minimumZoom, scale * Math.min(1, field.clientHeight / height));
+  canvasWorld.style.height = height + "px";
+  canvasWorld.style.transform = `translateY(-50%) scale(${effectiveScale})`;
+  field.style.setProperty("--canvas-scale", effectiveScale);
+  $("#percent").textContent = Math.round(effectiveScale * 100) + "%";
+  $("#minus").disabled = scale <= minimumZoom;
+  $("#plus").disabled = scale >= maximumZoom;
+  placeNodes();
+  paths();
 }
 $("#plus").onclick = () => zoom(0.1);
 $("#minus").onclick = () => zoom(-0.1);
@@ -351,35 +528,43 @@ function providerControls(
       ? settings
       : state.providerDefaults;
   const customSettings = skillScope && !settings.provider ? choice : settings;
+  const installed = Boolean(settings.skillPath);
+  const inheritedProvider = skillProvider(state.providerDefaults.provider, installed);
   container.innerHTML =
     (skillScope
       ? '<fieldset class="provider-group"><legend>Model provider</legend><label><input type="radio" name="providerMode" value="default"> Use default</label><label><input type="radio" name="providerMode" value="custom"> Specify for this skill</label><small class="inherited"></small></fieldset>'
       : "") +
-    '<fieldset class="provider-group provider-choice"><legend>Provider</legend><label><input type="radio" name="' +
-    prefix +
-    'Provider" value="codex"> Codex</label><label><input type="radio" name="' +
-    prefix +
-    'Provider" value="local"> Local model</label>' +
-    '<div class="local-fields"><label for="' +
-    prefix +
-    'Address">Local server address</label><input id="' +
-    prefix +
-    'Address" type="text" placeholder="http://127.0.0.1:1234/v1"><small>The Skill Arcade server connects to this address.</small>' +
-    '<label for="' +
-    prefix +
-    'LocalModel">Local model ID (optional)</label><input id="' +
-    prefix +
-    'LocalModel" type="text" placeholder="First model served by the endpoint"></div></fieldset>';
+    `<fieldset class="provider-group provider-choice"><legend>Provider</legend>
+      <label><input type="radio" name="${prefix}Provider" value="codex"> Codex</label>
+      <label><input type="radio" name="${prefix}Provider" value="codex-local"> Codex + local model</label>
+      ${installed ? "" : `<label><input type="radio" name="${prefix}Provider" value="local"> Local model</label>`}
+      <div class="codex-local-fields">
+        <label for="${prefix}CodexRuntime">Local runtime</label>
+        <select id="${prefix}CodexRuntime">${Object.entries(codexLocalProviders).map(([id, name]) => `<option value="${id}">${name}</option>`).join("")}</select>
+        <label for="${prefix}CodexLocalModel">Installed model ID</label>
+        <input id="${prefix}CodexLocalModel" type="text" maxlength="160" placeholder="Model ID from the local runtime">
+      </div>
+      <div class="local-fields">
+        <label for="${prefix}Address">Local server address</label>
+        <input id="${prefix}Address" type="text" placeholder="http://127.0.0.1:1234/v1">
+        <small>The Skill-graph server connects to this address.</small>
+        <label for="${prefix}LocalModel">Local model ID (optional)</label>
+        <input id="${prefix}LocalModel" type="text" placeholder="First model served by the endpoint">
+      </div>
+    </fieldset>`;
   const controls = container.querySelector(".provider-choice");
   const address = container.querySelector("#" + prefix + "Address"),
-    model = container.querySelector("#" + prefix + "LocalModel");
+    model = container.querySelector("#" + prefix + "LocalModel"),
+    runtime = container.querySelector("#" + prefix + "CodexRuntime"),
+    codexModel = container.querySelector("#" + prefix + "CodexLocalModel");
   address.value = customSettings.localAddress ?? defaultProvider.localAddress;
   model.value = customSettings.localModel ?? "";
-  controls.querySelector(
-    "input[value=" +
-      (customSettings.provider === "local" ? "local" : "codex") +
-      "]",
-  ).checked = true;
+  runtime.value = Object.hasOwn(codexLocalProviders, customSettings.codexLocalProvider)
+    ? customSettings.codexLocalProvider : defaultCodexLocalProvider;
+  codexModel.value = customSettings.codexLocalModel ?? "";
+  const selectedProvider = skillProvider(customSettings.provider, installed);
+  const providerChoice = [...controls.querySelectorAll('input[type="radio"]')].find((input) => input.value === selectedProvider);
+  (providerChoice ?? controls.querySelector('input[value="codex"]')).checked = true;
   if (skillScope) {
     container.querySelector(
       "input[name=providerMode][value=" +
@@ -388,9 +573,11 @@ function providerControls(
     ).checked = true;
     container.querySelector(".inherited").textContent =
       "App default · " +
-      (state.providerDefaults.provider === "local"
+      (inheritedProvider === "local"
         ? "Local model · " + state.providerDefaults.localAddress
-        : "Codex");
+        : inheritedProvider === "codex-local"
+          ? "Codex + local model · " + state.providerDefaults.codexLocalModel
+          : "Codex");
   }
   function read() {
     return {
@@ -400,10 +587,13 @@ function providerControls(
       provider: controls.querySelector("input[type=radio]:checked").value,
       localAddress: address.value.trim(),
       localModel: model.value.trim(),
+      codexLocalProvider: runtime.value,
+      codexLocalModel: codexModel.value.trim(),
     };
   }
   function update() {
     address.setCustomValidity("");
+    codexModel.setCustomValidity("");
     const value = read(),
       inherit = value.providerMode === "default";
     controls.hidden = inherit;
@@ -412,11 +602,15 @@ function providerControls(
     const showLocal = !inherit && value.provider === "local";
     container.querySelector(".local-fields").hidden = !showLocal;
     address.disabled = model.disabled = !showLocal || !!run;
-    onChange(inherit ? state.providerDefaults.provider : value.provider);
+    const showCodexLocal = !inherit && value.provider === "codex-local";
+    container.querySelector(".codex-local-fields").hidden = !showCodexLocal;
+    runtime.disabled = codexModel.disabled = !showCodexLocal || !!run;
+    onChange(inherit ? inheritedProvider : value.provider);
   }
   container.querySelectorAll("input").forEach((el) => (el.disabled = !!run));
   container.onchange = update;
   address.oninput = () => address.setCustomValidity("");
+  codexModel.oninput = () => codexModel.setCustomValidity("");
   update();
   return () => {
     const value = read();
@@ -428,6 +622,11 @@ function providerControls(
         address.reportValidity();
         return null;
       }
+    }
+    if (value.providerMode === "custom" && value.provider === "codex-local" && !value.codexLocalModel) {
+      codexModel.setCustomValidity("Enter a model ID from the local runtime.");
+      codexModel.reportValidity();
+      return null;
     }
     return value;
   };
@@ -445,8 +644,8 @@ $("#openOptions").onclick = () => {
     if (run) return;
     const settings = read();
     if (!settings) return;
-    const { provider, localAddress, localModel } = settings;
-    state.providerDefaults = { provider, localAddress, localModel };
+    const { providerMode, ...defaults } = settings;
+    state.providerDefaults = defaults;
     save();
     dialog.close();
     inspector();
@@ -457,19 +656,38 @@ $("#openOptions").onclick = () => {
 $("#closeOptions").onclick = () => $("#appOptions").close();
 
 function inspector() {
+  inspectorEdited = false;
   const a = get(selected),
     ins = $("#ins");
   if (!a) {
     ins.textContent = "Add a skill to configure it.";
     return;
   }
+  if (a === state.initialPrompt) {
+    ins.innerHTML = '<div class="form initial-form"><label for="initialText">Initial prompt</label><textarea id="initialText" rows="8"></textarea><p class="note" id="firstSkill"></p></div>';
+    $("#initialText").value = state.goal;
+    $("#initialText").disabled = !!run;
+    $("#initialText").oninput = (event) => {
+      state.goal = event.target.value;
+      save();
+    };
+    const first = get(state.entry);
+    $("#firstSkill").textContent = first
+      ? (isControlBlock(first) ? "First step · " : "First skill · ") + first.name
+      : "Connect the initial prompt to the first block.";
+    return;
+  }
+  const message = isPromptMessage(a);
+  const branch = isIfBlock(a);
+  const humanReview = isHumanReview(a);
+  const skillOutcome = usesSkillOutcome(a);
   ins.innerHTML =
     '<div class="profile" style="--card:' +
     a.color +
-    '"><canvas class="sprite"></canvas><div><strong>' +
+    '">' + blockIcon(a) + '<div><strong>' +
     escape(a.name) +
     "</strong><small>" +
-    roles[a.type][1] +
+    category(a) +
     '</small></div></div><div class="tabs">' +
     ["Configure", "Routes"]
       .map(
@@ -482,7 +700,7 @@ function inspector() {
       )
       .join("") +
     '</div><div class="form"></div>';
-  art(ins.querySelector("canvas"), a.type);
+  if (!isControlBlock(a)) art(ins.querySelector("canvas"), a.type);
   ins.querySelectorAll(".tabs button").forEach(
     (el) =>
       (el.onclick = () => {
@@ -491,25 +709,116 @@ function inspector() {
       }),
   );
   const form = ins.querySelector(".form");
-  if (tab === "Configure") {
+  if (message && tab === "Configure") {
     form.innerHTML =
-      '<label for="name">Skill name</label><input type="text" id="name" required maxlength="100"><label for="system">Skill instructions</label><textarea id="system"></textarea><label for="prompt">Step directions</label><textarea id="prompt"></textarea><div id="skillProvider"></div><div id="codexModelField"><label for="model">Codex model</label><input type="text" id="model" maxlength="100" placeholder="Local Codex default" title="Enter a model ID supported by your Codex CLI, or leave blank for its configured default."></div><label for="creativity">Creativity <span class="val">' +
+      '<label for="promptMessageText">Text to append</label><textarea id="promptMessageText" rows="8"></textarea>' +
+      '<p class="note">The next block receives the incoming text followed by this message.</p>';
+    const text = $("#promptMessageText");
+    text.value = a.prompt;
+    text.disabled = !!run;
+    text.oninput = () => {
+      a.prompt = text.value;
+      save();
+    };
+    return;
+  }
+  if (humanReview && tab === "Configure") {
+    form.innerHTML =
+      '<label for="reviewPrompt">Question or instructions (optional)</label><textarea id="reviewPrompt"></textarea>' +
+      '<label for="responseMode">Written response</label><select id="responseMode"></select>' +
+      '<p class="note">Connect multiple destinations to offer a choice. Use Routes to name the options.</p>';
+    const prompt = $("#reviewPrompt"), mode = $("#responseMode");
+    prompt.value = a.prompt;
+    for (const [value, label] of Object.entries(reviewResponseModes)) mode.add(new Option(label, value));
+    mode.value = a.responseMode ?? "optional";
+    prompt.disabled = mode.disabled = !!run;
+    form.oninput = () => {
+      a.prompt = prompt.value;
+      a.responseMode = mode.value;
+      save();
+    };
+    return;
+  }
+  if (branch && tab === "Configure") {
+    form.innerHTML =
+      '<label for="outcomeSource">Outcome source</label><select id="outcomeSource"><option value="audit">Test audit</option><option value="skill">Skill outcome</option></select>' +
+      (skillOutcome
+        ? '<p class="note">Match the preceding skill’s outcome to a label in Routes. The skill receives the allowed outcomes and gives a reason for its choice.</p>'
+        : "");
+    const source = $("#outcomeSource");
+    source.value = skillOutcome ? "skill" : "audit";
+    source.disabled = !!run;
+    source.onchange = () => {
+      if (source.value === "audit") {
+        const links = state.edges.filter(([from]) => from === a.id);
+        if (links.length > 2) {
+          status("Remove extra routes before switching to Test audit");
+          source.value = "skill";
+          return;
+        }
+        const labels = new Set(links.map((edge) => edge[2]));
+        if (labels.size !== links.length || [...labels].some((label) => !Object.hasOwn(outcomeLabels, label)))
+          links.forEach((edge, index) => edge[2] = Object.keys(outcomeLabels)[index]);
+        a.auditFolder ??= ".suite-audit-state";
+      }
+      a.outcomeSource = source.value;
+      save();
+      paths();
+      inspector();
+    };
+    if (skillOutcome) return;
+    form.insertAdjacentHTML("beforeend",
+      '<label for="auditFolder">Audit state folder</label><input id="auditFolder" type="text" maxlength="240">' +
+      '<p class="note">Enter the folder relative to this run’s workspace. If checks the coordinator’s state.json and chooses Pass or Fail. Incomplete evidence pauses the run.</p>' +
+      '<label for="retryLimit">Retry limit</label><input id="retryLimit" type="number" min="0" max="1000" step="1" placeholder="No separate limit">' +
+      '<p class="note">How many times Fail can send the run to repair. Connect repair back to Test and record a new round in the same audit folder. Max steps still applies.</p>');
+    const folder = $("#auditFolder");
+    folder.value = a.auditFolder ?? ".suite-audit-state";
+    folder.disabled = !!run;
+    folder.oninput = () => {
+      a.auditFolder = folder.value.trim();
+      save();
+    };
+    const retries = $("#retryLimit");
+    retries.value = a.retryLimit ?? "";
+    retries.disabled = !!run;
+    retries.oninput = () => {
+      if (retries.validity.badInput) return;
+      if (retries.value === "") delete a.retryLimit;
+      else a.retryLimit = retries.valueAsNumber;
+      save();
+    };
+    return;
+  }
+  if (tab === "Configure") {
+    const definition = a.skillPath
+      ? '<p class="skill-source" id="skillSource"></p>'
+      : '<label for="system">Skill instructions</label><textarea id="system"></textarea>';
+    form.innerHTML =
+      '<label for="name">Skill name</label><input type="text" id="name" required maxlength="100">' + definition + '<label for="prompt">Step directions (optional)</label><textarea id="prompt"></textarea><div id="skillProvider"></div><div id="codexModelField"><label for="model">Codex model</label><input type="text" id="model" maxlength="100" placeholder="Local Codex default" title="Enter a model ID supported by your Codex CLI, or leave blank for its configured default."></div><div id="creativityField" hidden><label for="creativity">Creativity <span class="val">' +
       a.creativity +
-      '%</span></label><input type="range" min="0" max="100" id="creativity"><div class="range-ends"><span>Precise</span><span>Imaginative</span></div><button class="apply">✓ &nbsp; Save changes</button>';
+      '%</span></label><input type="range" min="0" max="100" id="creativity"><div class="range-ends"><span>Precise</span><span>Imaginative</span></div></div><button class="apply">✓ &nbsp; Save changes</button>';
     for (const key of ["name", "system", "prompt", "creativity", "model"]) {
       const el = form.querySelector("#" + key);
+      if (!el) continue;
       el.value = a[key] ?? "";
       el.disabled = !!run;
     }
+    if (a.skillPath) $("#skillSource").textContent = a.skillPath;
     const readProvider = providerControls(
       $("#skillProvider"),
       a,
       true,
       (provider) => {
         $("#codexModelField").hidden = provider !== "codex";
+        $("#creativityField").hidden = provider !== "local";
       },
     );
     form.querySelector(".apply").disabled = !!run;
+    form.oninput = () => {
+      inspectorEdited = true;
+      syncWorkflowControls();
+    };
     $("#creativity").oninput = (e) =>
       (form.querySelector(".val").textContent = e.target.value + "%");
     form.querySelector(".apply").onclick = () => {
@@ -523,7 +832,7 @@ function inspector() {
       if (!settings) return;
       Object.assign(a, settings);
       a.name = name;
-      a.system = $("#system").value;
+      if (!a.skillPath) a.system = $("#system").value;
       a.prompt = $("#prompt").value;
       a.creativity = +$("#creativity").value;
       a.model = $("#model").value.trim();
@@ -536,8 +845,8 @@ function inspector() {
   } else {
     const entry = document.createElement("button");
     entry.className = "apply";
-    entry.textContent =
-      a.id === state.entry ? "▶ Entry skill" : "Set as entry skill";
+    const firstLabel = isControlBlock(a) ? "First step" : "First skill";
+    entry.textContent = a.id === state.entry ? "▶ " + firstLabel : "Set as " + firstLabel.toLowerCase();
     entry.disabled = !!run || a.id === state.entry;
     entry.onclick = () => {
       state.entry = a.id;
@@ -547,24 +856,42 @@ function inspector() {
     };
     form.append(entry);
     const label = document.createElement("h3");
-    label.textContent = "Outgoing routes";
+    label.textContent = humanReview ? "Review options" : "Outgoing routes";
     form.append(label);
     const links = state.edges.filter((edge) => edge[0] === a.id);
-    if (!links.length) form.append("The session finishes after this skill.");
+    if (branch && links.length < 2) form.append(skillOutcome
+      ? "Connect at least two destinations and give each route a unique outcome."
+      : "Connect a Pass route and a Fail route.");
+    if (!links.length && !branch) form.append(message
+      ? "Connect this message to the next block."
+      : humanReview ? "The workflow finishes after this review." : "The session finishes after this skill.");
     for (const edge of links) {
       const row = document.createElement("div"),
         caption = document.createElement("label"),
-        condition = document.createElement("input"),
+        condition = document.createElement(branch && !skillOutcome ? "select" : "input"),
         remove = document.createElement("button");
       row.className = "route-row";
       caption.textContent = "To " + get(edge[1]).name;
-      condition.type = "text";
+      if (branch) condition.setAttribute("aria-label", "Outcome for " + get(edge[1]).name);
+      if (branch && !skillOutcome) {
+        for (const [value, text] of Object.entries(outcomeLabels)) condition.add(new Option(text, value));
+      } else {
+        condition.type = "text";
+        condition.placeholder = humanReview ? get(edge[1]).name : skillOutcome ? "e.g. needs_changes" : links.length === 1 ? "Always continue" : "When should this path run?";
+        if (skillOutcome) condition.maxLength = 64;
+        if (humanReview) condition.maxLength = 100;
+      }
       condition.value = edge[2] || "";
-      condition.placeholder =
-        links.length === 1 ? "Always continue" : "When should this path run?";
       condition.disabled = !!run;
       condition.oninput = () => {
-        edge[2] = condition.value;
+        if (branch && !skillOutcome) {
+          const other = links.find((link) => link !== edge && link[2] === condition.value);
+          if (other) {
+            other[2] = edge[2];
+            form.querySelectorAll(".route-row select")[links.indexOf(other)].value = other[2];
+          }
+        }
+        edge[2] = skillOutcome ? condition.value.trim() : condition.value;
         save();
         paths();
       };
@@ -577,19 +904,19 @@ function inspector() {
         render();
         inspector();
       };
-      caption.append(condition);
+      if (!message) caption.append(condition);
       row.append(caption, remove);
       form.append(row);
     }
     const del = document.createElement("button");
     del.className = "apply";
-    del.textContent = "Remove skill";
+    del.textContent = branch ? "Remove If block" : message ? "Remove prompt message" : humanReview ? "Remove Human review" : "Remove skill";
     del.disabled = !!run;
     del.onclick = () => {
       state.skills = state.skills.filter((n) => n !== a);
       state.edges = state.edges.filter((e) => !e.includes(a.id));
-      selected = state.skills[0]?.id;
-      if (state.entry === a.id) state.entry = selected;
+      selected = state.initialPrompt.id;
+      if (state.entry === a.id) state.entry = state.skills[0]?.id;
       save();
       render();
       inspector();
@@ -618,29 +945,19 @@ function bubble(a, text) {
   node(a.id).append(b);
 }
 $("#editGoal").onclick = () => {
-  $("#goal").value = state.goal;
-  $("#goal").disabled = !!run;
-  $("#briefForm button").disabled = !!run;
-  $("#briefDialog").showModal();
-};
-$("#closeBrief").onclick = () => $("#briefDialog").close();
-$("#briefForm").onsubmit = (e) => {
-  e.preventDefault();
-  const goal = $("#goal").value.trim();
-  if (!goal || run) return;
-  state.goal = goal;
-  save();
-  $("#briefDialog").close();
+  select(state.initialPrompt.id);
+  $("#initialText").focus();
 };
 $("#max").value = state.max;
 $("#max").onchange = (e) => {
-  state.max = Math.max(1, Math.min(200, Math.round(+e.target.value) || 12));
+  const { min, max, valueAsNumber, defaultValue } = e.target;
+  state.max = Math.max(+min, Math.min(+max, Math.round(valueAsNumber) || +defaultValue));
   e.target.value = state.max;
   save();
 };
-async function post(endpoint, body, signal) {
+async function send(endpoint, body, signal, method = "POST") {
   const response = await fetch(endpoint, {
-    method: "POST",
+    method,
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
     signal,
@@ -649,47 +966,355 @@ async function post(endpoint, body, signal) {
   if (!response.ok) throw Error(data.error);
   return data;
 }
+function graphDefinition() {
+  return {
+    skills: state.skills.map((skill) => sessionSkill(skill, state.providerDefaults)),
+    edges: state.edges,
+    entry: state.entry,
+    max: state.max,
+  };
+}
+function workflowDefinition() {
+  return {
+    ...graphDefinition(),
+    initialPrompt: { x: state.initialPrompt.x, y: state.initialPrompt.y },
+    providerDefaults: state.providerDefaults,
+  };
+}
+function workflowFingerprint(name, definition) {
+  return JSON.stringify([name.trim(), definition]);
+}
+function workflowChanged() {
+  return inspectorEdited || workflowFingerprint(state.workflow.name, workflowDefinition()) !== state.workflow.saved;
+}
+function syncWorkflowControls(message) {
+  const { id, revision } = state.workflow;
+  $("#workflowControls").disabled = !!run || workflowBusy;
+  $("#reloadWorkflow").disabled = !id;
+  $("#workflowMessage").textContent = message ?? (workflowChanged()
+    ? "Unsaved changes"
+    : id ? "Saved · revision " + revision : "New draft");
+  for (const button of $("#savedWorkflows").querySelectorAll("button")) {
+    if (button.dataset.id === id) button.setAttribute("aria-current", "true");
+    else button.removeAttribute("aria-current");
+  }
+}
+function clearResume() {
+  if (!resumeId) return;
+  resumeId = null;
+  resumeUrl.searchParams.delete("resume");
+  history.replaceState(null, "", resumeUrl);
+  $("#play").textContent = "▶ Run workflow";
+}
+function rememberResume(id) {
+  resumeId = id;
+  resumeUrl.searchParams.set("resume", id);
+  history.replaceState(null, "", resumeUrl);
+}
+async function showWorkflows() {
+  const list = $("#savedWorkflows");
+  list.textContent = "Loading workflows…";
+  try {
+    const response = await fetch("/api/workflows");
+    if (!response.ok) throw Error("Could not list workflows.");
+    const { workflows } = await response.json();
+    list.replaceChildren();
+    if (!workflows.length) list.textContent = "No saved workflows yet.";
+    for (const { id, name } of workflows) {
+      const row = document.createElement("li");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = name;
+      button.dataset.id = id;
+      button.onclick = () => openWorkflow(id);
+      row.append(button);
+      list.append(row);
+    }
+    syncWorkflowControls();
+  } catch (error) {
+    list.textContent = error.message;
+  }
+}
+function replaceCanvas(flow, workflow) {
+  state = {
+    ...flow,
+    initialPrompt: { ...initialPromptNode, ...flow.initialPrompt },
+    providerDefaults: { ...defaultProvider, ...flow.providerDefaults },
+    goal: "",
+    workflow,
+  };
+  workflow.saved = workflowFingerprint(workflow.name, workflowDefinition());
+  clearResume();
+  selected = state.initialPrompt.id;
+  current = null;
+  drag = null;
+  inspectorEdited = false;
+  $("#workflowName").value = workflow.name;
+  $("#max").value = state.max;
+  $("#msgCount").textContent = "0 steps";
+  $("#logs").replaceChildren();
+  setMode("select");
+  save();
+  render();
+  inspector();
+}
+function canReplaceDraft() {
+  return (!workflowChanged() && !state.goal.trim()) || window.confirm("Discard the unsaved changes and initial prompt on the current canvas?");
+}
+async function openWorkflow(id) {
+  if (run || workflowBusy || !canReplaceDraft()) return;
+  const before = JSON.stringify([state, inspectorEdited, $("#ins textarea")?.value]);
+  workflowBusy = true;
+  syncWorkflowControls("Opening workflow…");
+  let message;
+  try {
+    const response = await fetch("/api/workflows/" + encodeURIComponent(id));
+    if (!response.ok) throw Error("Could not open the workflow.");
+    const { name, flow, revision } = await response.json();
+    if (before !== JSON.stringify([state, inspectorEdited, $("#ins textarea")?.value]))
+      throw Error("The canvas changed while loading. Your draft is still open.");
+    replaceCanvas(flow, { id, name, revision });
+    $("#initialText").focus();
+    log("Workflow", name + " opened.");
+  } catch (error) {
+    message = error.message;
+  } finally {
+    workflowBusy = false;
+    syncWorkflowControls(message);
+  }
+}
+async function saveNamedWorkflow(name, copy = false) {
+  if (run || workflowBusy) return false;
+  if (inspectorEdited) {
+    $("#ins .apply").click();
+    if (inspectorEdited) {
+      const message = "Check the skill settings before saving the workflow.";
+      syncWorkflowControls(message);
+      if (copy) $("#saveCopyMessage").textContent = message;
+      return false;
+    }
+  }
+  const flow = workflowDefinition();
+  const savedFingerprint = workflowFingerprint(name, flow);
+  const { id, revision } = state.workflow;
+  const updating = id && !copy;
+  workflowBusy = true;
+  syncWorkflowControls("Saving workflow…");
+  let message;
+  try {
+    const saved = await send(updating ? "/api/workflows/" + encodeURIComponent(id) : "/api/workflows",
+      { name, flow, revision }, undefined, updating ? "PUT" : "POST");
+    state.workflow = { ...saved, name, saved: savedFingerprint };
+    $("#workflowName").value = name;
+    save();
+    await showWorkflows();
+    return true;
+  } catch (error) {
+    message = error.message;
+    if (copy) $("#saveCopyMessage").textContent = message;
+    return false;
+  } finally {
+    workflowBusy = false;
+    syncWorkflowControls(message);
+  }
+}
+$("#newWorkflow").onclick = () => {
+  if (run || workflowBusy || !canReplaceDraft()) return;
+  replaceCanvas({ skills: [], edges: [], entry: null, max: Number($("#max").defaultValue), providerDefaults: state.providerDefaults },
+    { id: null, revision: 0, name: "" });
+  $("#workflowName").focus();
+};
+$("#reloadWorkflow").onclick = () => openWorkflow(state.workflow.id);
+$("#workflowName").value = state.workflow.name;
+$("#workflowName").oninput = (event) => {
+  state.workflow.name = event.target.value;
+  save();
+};
+$("#saveWorkflowForm").onsubmit = (event) => {
+  event.preventDefault();
+  saveNamedWorkflow(state.workflow.name.trim());
+};
+$("#copyWorkflow").onclick = () => {
+  $("#copyName").value = state.workflow.name.trim().slice(0, 95) + (state.workflow.name.trim() ? " copy" : "");
+  $("#saveCopyMessage").textContent = "";
+  $("#saveCopyDialog").showModal();
+  $("#copyName").select();
+};
+$("#closeSaveCopy").onclick = () => $("#saveCopyDialog").close();
+$("#saveCopyForm").onsubmit = async (event) => {
+  event.preventDefault();
+  event.submitter.disabled = true;
+  try {
+    if (await saveNamedWorkflow($("#copyName").value.trim(), true)) $("#saveCopyDialog").close();
+  } finally {
+    event.submitter.disabled = false;
+  }
+};
+function reviewDraftKey(session, step) {
+  return `skill-graph-review-draft:${session}:${step}`;
+}
+function forgetReviewDraft(key) {
+  try {
+    localStorage.removeItem(key);
+  } catch {}
+}
+function requestHumanReview({ name, prompt, source, options, responseMode }, signal, draftKey) {
+  signal.throwIfAborted();
+  const dialog = $("#reviewDialog"), form = $("#reviewForm");
+  const option = $("#reviewOption"), response = $("#reviewResponse");
+  const submit = $("#submitReview"), draftStatus = $("#reviewDraftStatus");
+  $("#reviewTitle").textContent = name;
+  $("#reviewQuestion").textContent = prompt;
+  $("#reviewQuestion").hidden = !prompt.trim();
+  $("#reviewSource").textContent = source.name;
+  $("#reviewIncoming").textContent = (source.outcome ? `Outcome · ${source.outcome}\n\n` : "") + source.message;
+  $("#reviewFiles").hidden = !source.files?.length;
+  $("#reviewFiles").textContent = source.files?.length ? "Files · " + source.files.join(", ") : "";
+
+  const choose = options.length > 1;
+  $("#reviewOptionField").hidden = !choose;
+  option.required = choose;
+  option.replaceChildren(new Option("Select an option", ""));
+  for (const { id, label } of options) option.add(new Option(label, id));
+  $("#reviewResponseField").hidden = responseMode === "none";
+  $("#reviewResponseLabel").textContent = responseMode === "required" ? "Written response" : "Written response (optional)";
+  response.required = responseMode === "required";
+  response.maxLength = reviewResponseLimit;
+  response.setCustomValidity("");
+  submit.textContent = choose ? "Continue" : options[0]?.label ?? "Finish review";
+
+  let draft;
+  draftStatus.hidden = true;
+  try {
+    draft = JSON.parse(localStorage.getItem(draftKey));
+  } catch {}
+  option.value = choose && options.some(({ id }) => id === draft?.route) ? draft.route : "";
+  response.value = responseMode !== "none" && typeof draft?.response === "string"
+    ? draft.response.slice(0, reviewResponseLimit) : "";
+
+  function saveDraft() {
+    const review = { route: choose ? option.value : options[0]?.id ?? null, response: response.value };
+    try {
+      localStorage.setItem(draftKey, JSON.stringify(review));
+      draftStatus.hidden = true;
+    } catch {
+      draftStatus.textContent = "This browser could not save the review draft.";
+      draftStatus.hidden = false;
+    }
+    return review;
+  }
+
+  return new Promise((resolve) => {
+    let decision;
+    const close = () => dialog.close();
+    $("#reviewLater").onclick = close;
+    option.oninput = saveDraft;
+    response.oninput = () => {
+      response.setCustomValidity("");
+      saveDraft();
+    };
+    form.onsubmit = (event) => event.preventDefault();
+    submit.onclick = () => {
+      if (response.required && !response.value.trim()) {
+        response.setCustomValidity("Enter a written response.");
+        response.reportValidity();
+        return;
+      }
+      if (!form.reportValidity()) return;
+      decision = saveDraft();
+      close();
+    };
+    dialog.addEventListener("close", () => {
+      signal.removeEventListener("abort", close);
+      option.oninput = response.oninput = submit.onclick = null;
+      form.onsubmit = null;
+      resolve(decision);
+    }, { once: true });
+    signal.addEventListener("abort", close, { once: true });
+    dialog.showModal();
+  });
+}
 $("#play").onclick = async () => {
   if (run) {
     run.abort();
     return;
   }
-  if (!state.entry) {
-    status("Add an entry skill to run");
+  if (workflowBusy) return;
+  if (!resumeId && !state.entry) {
+    status("Add a first block to run");
+    return;
+  }
+  if (!resumeId && !state.goal.trim()) {
+    $("#editGoal").click();
+    status("Enter an initial prompt to run");
     return;
   }
   run = new AbortController();
   const signal = run.signal;
   $("#play").textContent = "■ Stop run";
   $("#max").disabled = true;
+  syncWorkflowControls();
   total = 0;
   $("#msgCount").textContent = "0 steps";
   inspector();
+  let updateStep, session, canPause;
   try {
-    const definition = {
-      skills: state.skills.map((skill) =>
-        sessionSkill(skill, state.providerDefaults),
-      ),
-      edges: state.edges,
-      entry: state.entry,
-      goal: state.goal,
-      max: state.max,
-    };
-    const session = await post("/api/sessions", definition, signal);
-    let next = state.entry;
-    log("Run", state.goal);
+    let next;
+    if (resumeId) {
+      const response = await fetch("/api/sessions/" + encodeURIComponent(resumeId), { signal });
+      const { flow, history, error } = await response.json();
+      if (!response.ok) throw Error(error);
+      for (const step of history) {
+        if (step.humanReview) forgetReviewDraft(reviewDraftKey(resumeId, step.number));
+      }
+      const last = history.at(-1);
+      next = last ? last.next : flow.entry;
+      if (!next) throw Error("This workflow is already complete.");
+      for (const field of ["skills", "edges", "entry", "goal", "max"])
+        state[field] = flow[field];
+      state.workflow = { id: null, revision: 0, name: "", saved: null };
+      $("#workflowName").value = "";
+      selected = state.initialPrompt.id;
+      $("#max").value = state.max;
+      session = { id: resumeId };
+      total = history.length;
+      $("#msgCount").textContent = total + (total === 1 ? " step" : " steps");
+      render();
+      inspector();
+      $("#logs").replaceChildren();
+      logInitialPrompt(flow, session.id);
+      for (const step of history) logStep(get(step.skill), step.message, session.id, step.number);
+      log("Run", "Resuming the saved workflow.");
+    } else {
+      const flow = { ...graphDefinition(), goal: state.goal };
+      session = await send("/api/sessions", flow, signal);
+      next = state.entry;
+      logInitialPrompt(flow, session.id);
+    }
     while (next) {
       const skill = get(next);
+      canPause = isIfBlock(skill) || isHumanReview(skill);
       bubble(skill, "Working…");
       status("Running " + skill.name);
-      const step = await post(
-        "/api/step",
-        { session: session.id, expectedStep: total },
-        signal,
-      );
+      updateStep = logStep(skill, "Working…", session.id, total + 1);
+      const request = { session: session.id, expectedStep: total };
+      let step = await send("/api/step", request, signal);
+      if (step.awaitingReview) {
+        rememberResume(session.id);
+        status("Waiting for human review");
+        updateStep("Waiting for your decision.");
+        const draftKey = reviewDraftKey(session.id, total + 1);
+        const review = await requestHumanReview(step.awaitingReview, signal, draftKey);
+        signal.throwIfAborted();
+        if (!review) return;
+        status("Recording human review");
+        step = await send("/api/step", { ...request, review }, signal);
+        forgetReviewDraft(draftKey);
+      }
       total = step.number;
       $("#msgCount").textContent = total + (total === 1 ? " step" : " steps");
-      log(skill.name, step.message);
+      updateStep(step.message);
+      updateStep = null;
       if (step.files.length) log("Files", step.files.join(", "));
       current = step.next ? [next, step.next] : null;
       paths();
@@ -697,13 +1322,16 @@ $("#play").onclick = async () => {
       if (step.next) log("Route", skill.name + " → " + get(step.next).name);
       next = step.next;
       if (!next) {
-        const end = step.limited ? "Step limit reached" : "Workflow complete";
+        const end = step.stopReason ?? (step.limited ? "Step limit reached" : "Workflow complete");
         status(end);
         log("Run", end);
+        clearResume();
       } else await new Promise((r) => setTimeout(r, 500));
       signal.throwIfAborted();
     }
   } catch (error) {
+    if (canPause && session && !signal.aborted) rememberResume(session.id);
+    updateStep?.(signal.aborted ? "Stopped" : "Step did not complete.");
     status(signal.aborted ? "Run stopped" : "Run paused · check log");
     log("Run", signal.aborted ? "Stopped" : error.message);
   } finally {
@@ -711,19 +1339,23 @@ $("#play").onclick = async () => {
     current = null;
     bubble(null);
     paths();
-    $("#play").textContent = "▶ Run workflow";
+    $("#play").textContent = resumeId ? "▶ Resume workflow" : "▶ Run workflow";
     $("#max").disabled = false;
+    syncWorkflowControls();
     inspector();
   }
 };
+if (resumeId) $("#play").textContent = "▶ Resume workflow";
 art($('[data-art="brand"]'), 0);
 save();
 setMode("select");
 render();
 inspector();
-new ResizeObserver(paths).observe(field);
+enableLogResize($("#editorPanes"), $("#logSplitter"), $("#executionConsole"));
+new ResizeObserver(sizeCanvas).observe(field);
 log("System", "Flow studio ready.");
 log("Canvas", state.skills.length + " skills on the canvas.");
+showWorkflows();
 
 $("#archive").onclick = async () => {
   const dialog = $("#archives"),
@@ -739,7 +1371,8 @@ $("#archive").onclick = async () => {
       list.textContent = "Run a workflow to create an archive.";
     for (const id of sessions) {
       const row = document.createElement("li"),
-        link = document.createElement("a");
+        link = document.createElement("a"),
+        view = document.createElement("button");
       const iso = id
         .split("_")[0]
         .replace(/T(\d\d)-(\d\d)-(\d\d)/, "T$1:$2:$3");
@@ -749,7 +1382,37 @@ $("#archive").onclick = async () => {
       link.href = "/api/sessions/" + id + ".zip";
       link.download = id + ".zip";
       link.textContent = "Download ZIP";
-      row.append(timestamp, link);
+      view.type = "button";
+      view.textContent = "View log";
+      view.disabled = !!run;
+      view.onclick = async () => {
+        view.disabled = true;
+        try {
+          const response = await fetch("/api/sessions/" + encodeURIComponent(id));
+          if (!response.ok) throw Error("Could not open the saved log.");
+          const { flow, history } = await response.json();
+          if (run || !dialog.open) return;
+          $("#logs").replaceChildren();
+          $("#msgCount").textContent = history.length + (history.length === 1 ? " step" : " steps");
+          logInitialPrompt(flow, id);
+          for (const step of history) logStep(flow.skills.find((skill) => skill.id === step.skill), step.message, id, step.number);
+          const pending = flow.skills.find((skill) => skill.id === (history.length ? history.at(-1).next : flow.entry));
+          if (isHumanReview(pending)) {
+            rememberResume(id);
+            $("#play").textContent = "▶ Resume workflow";
+            status("Waiting for human review");
+            log(pending.name, "Waiting for your decision. Select Resume workflow to continue.");
+          } else if (history.length < flow.max && pending)
+            log("Unfinished step", "This run has no result for its next step.",
+              isControlBlock(pending) ? undefined : { session: id, number: history.length + 1 });
+          dialog.close();
+        } catch (error) {
+          status(error.message);
+        } finally {
+          view.disabled = !!run;
+        }
+      };
+      row.append(timestamp, view, link);
       list.append(row);
     }
   } catch (error) {

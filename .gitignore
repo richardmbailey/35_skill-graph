@@ -1,4 +1,5 @@
 node_modules/
 sessions/
+workflows/
 memory/
 .DS_Store

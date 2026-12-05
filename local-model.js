@@ -1,18 +1,38 @@
 import { readFile } from "node:fs/promises";
 import { apiBase } from "./public/provider-config.js";
 
-const schemas = new Map();
-for (const file of ["step-schema.json"]) {
-  schemas.set(
-    file,
-    JSON.parse(await readFile(new URL(file, import.meta.url), "utf8")),
-  );
+const stepSchema = JSON.parse(await readFile(new URL("step-schema.json", import.meta.url), "utf8"));
+
+export function skillOutcomeSchema(outcomes) {
+  return {
+    ...stepSchema,
+    required: [...stepSchema.required, "outcome"],
+    properties: { ...stepSchema.properties, outcome: { type: "string", enum: outcomes } },
+  };
 }
 
-export async function localReply(agent, prompt, signal, schemaFile) {
+export function stepJsonInstructions(schema = stepSchema) {
+  return "Return exactly one JSON object matching this schema. Use an empty files array when no files change.\n" +
+    JSON.stringify(schema);
+}
+
+export function parseLocalReply(content) {
+  try {
+    return JSON.parse(
+      content
+        .trim()
+        .replace(/^\x60\x60\x60(?:json)?\s*([\s\S]*?)\s*\x60\x60\x60$/i, "$1"),
+    );
+  } catch {
+    throw Error(
+      "The local model did not return the JSON required for this turn.",
+    );
+  }
+}
+
+export async function localReply(agent, prompt, signal, schema = stepSchema, captureMessages) {
   const base = apiBase(agent.localAddress);
-  const schema = schemas.get(schemaFile);
-  const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(120000)]);
+  const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(300000)]);
   async function request(route, body) {
     try {
       return await fetch(new URL(route, base), {
@@ -27,7 +47,7 @@ export async function localReply(agent, prompt, signal, schemaFile) {
       throw Error(
         "Cannot reach the local model server at " +
           base +
-          " from Skill Arcade.",
+          " from Skill-graph.",
       );
     }
   }
@@ -48,9 +68,7 @@ export async function localReply(agent, prompt, signal, schemaFile) {
     messages: [
       {
         role: "system",
-        content:
-          "Return exactly one JSON object matching this schema. Use an empty files array when no files change.\n" +
-          JSON.stringify(schema),
+        content: stepJsonInstructions(schema),
       },
       { role: "user", content: prompt },
     ],
@@ -63,6 +81,7 @@ export async function localReply(agent, prompt, signal, schemaFile) {
       },
     },
   };
+  await captureMessages(body.messages);
   let response = await request("chat/completions", body);
   if (!response.ok) {
     const details = (await response.text()).slice(0, 1000);
@@ -92,17 +111,5 @@ export async function localReply(agent, prompt, signal, schemaFile) {
         ".",
     );
   const content = (await response.json()).choices?.[0]?.message?.content;
-  let reply;
-  try {
-    reply = JSON.parse(
-      content
-        .trim()
-        .replace(/^\x60\x60\x60(?:json)?\s*([\s\S]*?)\s*\x60\x60\x60$/i, "$1"),
-    );
-  } catch {
-    throw Error(
-      "The local model did not return the JSON required for this turn.",
-    );
-  }
-  return reply;
+  return parseLocalReply(content);
 }

@@ -15,7 +15,7 @@ export function graph(canvas) {
   }
   const scene = new THREE.Scene(),
     camera = new THREE.OrthographicCamera();
-  return (w, h, paths) => {
+  return (w, h, paths, scale) => {
     const ctx = backup?.getContext("2d");
     if (ctx) {
       backup.width = w;
@@ -49,7 +49,7 @@ export function graph(canvas) {
         const a = pts[i - 1],
           b = pts[i],
           v = b.clone().sub(a).normalize(),
-          n = new THREE.Vector2(-v.y, v.x).multiplyScalar(hot ? 2.7 : 1.8);
+          n = new THREE.Vector2(-v.y, v.x).multiplyScalar((hot ? 2.7 : 1.8) * scale);
         let A = a.clone().add(n),
           B = a.clone().sub(n),
           C = b.clone().add(n),
@@ -61,9 +61,9 @@ export function graph(canvas) {
         dir = curve.getTangent(0.55),
         normal = new THREE.Vector2(-dir.y, dir.x);
       tri(
-        center.clone().addScaledVector(dir, 7),
-        center.clone().addScaledVector(dir, -5).addScaledVector(normal, 6),
-        center.clone().addScaledVector(dir, -5).addScaledVector(normal, -6),
+        center.clone().addScaledVector(dir, 7 * scale),
+        center.clone().addScaledVector(dir, -5 * scale).addScaledVector(normal, 6 * scale),
+        center.clone().addScaledVector(dir, -5 * scale).addScaledVector(normal, -6 * scale),
       );
       if (ctx) {
         ctx.fillStyle = color;

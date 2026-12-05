@@ -12,6 +12,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import yazl from "yazl";
+import { archivedPromptFiles } from "./prompt-records.js";
 
 const root = fileURLToPath(new URL("./sessions/", import.meta.url));
 const sessionPattern = /^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d\.\d{3}Z_[a-f0-9-]{36}$/;
@@ -121,7 +122,7 @@ export async function downloadSession(id, res) {
   const { flow, history } = await readRun(dir);
   const zip = new yazl.ZipFile();
   const latest = new Map();
-  const trace = ["# Skill Arcade run", flow.goal];
+  const trace = ["# Skill-graph run", flow.goal];
   zip.addFile(path.join(dir, "workflow.json"), id + "/workflow.json");
   for (const step of history) {
     const folder = "step-" + String(step.number).padStart(5, "0");
@@ -138,6 +139,8 @@ export async function downloadSession(id, res) {
   }
   for (const [name, source] of latest)
     zip.addFile(source, id + "/output/" + name);
+  for (const file of await archivedPromptFiles(dir))
+    zip.addFile(file, id + "/" + path.relative(dir, file));
   zip.addBuffer(Buffer.from(trace.join("\n\n")), id + "/run.md");
   res.writeHead(200, {
     "Content-Type": "application/zip",

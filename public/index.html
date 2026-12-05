@@ -3,12 +3,12 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>Skill Arcade · Flow studio</title>
+    <title>Skill-graph · Flow studio</title>
     <link rel="stylesheet" href="/style.css" />
   </head>
   <body>
     <header>
-      <div class="brand"><canvas data-art="brand"></canvas>Skill Arcade</div>
+      <div class="brand"><canvas data-art="brand"></canvas>Skill-graph</div>
       <i></i><span class="playground">Flow studio</span>
       <button
         type="button"
@@ -21,84 +21,96 @@
     </header>
     <main>
       <aside class="library">
-        <div class="panel-title">
-          <span class="icon">▦</span>
-          <h2>Skill library</h2>
+        <div class="sidebar-tabs" id="sidebarTabs" role="tablist" aria-label="Left panel">
+          <button id="skillsTab" type="button" role="tab" aria-selected="true" aria-controls="skillsPanel">Skill library</button>
+          <button id="workflowsTab" type="button" role="tab" aria-selected="false" aria-controls="workflowsPanel" tabindex="-1">Workflows</button>
         </div>
-        <p>Drag a skill onto the canvas.</p>
-        <div id="roles"></div>
-        <div class="tip">
-          <strong>✦ &nbsp; Flow studio tip</strong>
-          <p>
-            Connect steps in order. In Routes, describe when a branch should
-            run.
-          </p>
-        </div>
+        <section class="sidebar-view" id="skillsPanel" role="tabpanel" aria-labelledby="skillsTab">
+          <p class="skill-library-hint">Drag a block onto the canvas.</p>
+          <input type="search" id="skillSearch" aria-label="Search skills" placeholder="Search skills" />
+          <p id="skillCatalogStatus" role="status">Loading installed skills…</p>
+          <div id="roles"></div>
+        </section>
+        <section class="sidebar-view" id="workflowsPanel" role="tabpanel" aria-labelledby="workflowsTab" hidden>
+          <fieldset id="workflowControls">
+            <div class="workflow-actions">
+              <button id="newWorkflow" type="button" aria-label="New workflow">New</button>
+              <button id="reloadWorkflow" type="button" aria-label="Reload saved workflow">Reload</button>
+            </div>
+            <form id="saveWorkflowForm">
+              <label for="workflowName">Workflow name</label>
+              <input id="workflowName" type="text" maxlength="100" placeholder="Untitled workflow" required>
+              <div class="workflow-actions">
+                <button id="saveWorkflow" type="submit">Save</button>
+                <button id="copyWorkflow" type="button" aria-haspopup="dialog">Save as</button>
+              </div>
+            </form>
+            <p id="workflowMessage" role="status"></p>
+            <ul id="savedWorkflows" aria-label="Saved workflows"></ul>
+          </fieldset>
+        </section>
       </aside>
       <section class="middle">
-        <div class="workspace-heading">
-          <div>
-            <div class="eyebrow"><b></b> WORKSPACE</div>
-            <h1>Skill playground<span>.</span></h1>
-          </div>
-          <button id="editGoal" aria-haspopup="dialog">
-            ✎ &nbsp; Run brief
-          </button>
-        </div>
-        <div class="board">
-          <div class="bar">
-            <strong><span class="gridmark">⌗</span> Flow canvas</strong
-            ><span id="counts"></span>
-          </div>
-          <div id="field">
-            <div id="world">
+        <div class="editor-panes" id="editorPanes">
+          <div class="board" id="flowCanvas">
+            <div class="bar">
+              <strong><span class="gridmark">⌗</span> Flow canvas</strong>
+              <div class="canvas-actions">
+                <span id="counts"></span>
+                <button id="editGoal" type="button">Initial prompt</button>
+              </div>
+            </div>
+            <div id="field">
               <canvas id="wires"></canvas>
               <div id="routeLabels"></div>
-              <div id="nodes"></div>
-            </div>
-            <div class="canvas-tools">
-              <button
-                id="pointer"
-                title="Select and move skills"
-                aria-label="Select and move skills"
-              >
-                ➤</button
-              ><button
-                id="link"
-                title="Connect two skills"
-                aria-label="Connect two skills"
-              >
-                ⌁
-              </button>
-            </div>
-            <div class="zoom">
-              <button id="minus" aria-label="Zoom out">−</button
-              ><span id="percent">100%</span
-              ><button id="plus" aria-label="Zoom in">+</button>
+              <div id="world">
+                <div id="nodes"></div>
+              </div>
+              <div class="canvas-tools">
+                <button
+                  id="pointer"
+                  title="Select and move skills"
+                  aria-label="Select and move skills"
+                >
+                  ➤</button
+                ><button
+                  id="link"
+                  title="Connect workflow nodes"
+                  aria-label="Connect workflow nodes"
+                >
+                  ⌁
+                </button>
+              </div>
+              <div class="zoom">
+                <button id="minus" aria-label="Zoom out">−</button
+                ><span id="percent">100%</span
+                ><button id="plus" aria-label="Zoom in">+</button>
+              </div>
             </div>
           </div>
-        </div>
-        <div class="console">
-          <div class="bar">
-            <strong><span class="logicon">▤</span> Execution log</strong
-            ><span class="log-actions"
-              ><span id="msgCount">0 steps</span
-              ><button id="archive">Archives</button></span
-            >
+          <div id="logSplitter" role="separator" tabindex="0" aria-label="Resize execution log" aria-orientation="horizontal" aria-controls="flowCanvas executionConsole" title="Drag to resize the execution log"></div>
+          <div class="console" id="executionConsole">
+            <div class="bar">
+              <strong><span class="logicon">▤</span> Execution log</strong
+              ><span class="log-actions"
+                ><span id="msgCount">0 steps</span
+                ><button id="archive">Archives</button></span
+              >
+            </div>
+            <div id="logs" aria-live="polite"></div>
           </div>
-          <div id="logs" aria-live="polite"></div>
         </div>
         <div class="runbar">
           <label
             >Max steps
-            <input id="max" type="number" min="1" max="200" value="12" /></label
+            <input id="max" type="number" min="1" max="1000" value="50" /></label
           ><button id="play">▶ &nbsp; Run workflow</button>
         </div>
       </section>
       <aside class="inspect">
         <div class="panel-title">
           <span class="icon">☷</span>
-          <h2>Skill inspector</h2>
+          <h2>Inspector</h2>
         </div>
         <div id="ins"></div>
       </aside>
@@ -115,15 +127,40 @@
         <button type="submit" class="apply">✓ &nbsp; Save default</button>
       </form>
     </dialog>
-    <dialog id="briefDialog" aria-labelledby="briefTitle">
+    <dialog id="saveCopyDialog" aria-labelledby="saveCopyTitle">
       <div class="bar">
-        <strong id="briefTitle">Run brief</strong
-        ><button id="closeBrief" aria-label="Close brief">×</button>
+        <strong id="saveCopyTitle">Save workflow as</strong>
+        <button id="closeSaveCopy" type="button" aria-label="Cancel save as">×</button>
       </div>
-      <form class="form" id="briefForm">
-        <label for="goal">What should this workflow produce?</label
-        ><textarea id="goal" required></textarea
-        ><button class="apply">Save brief</button>
+      <form id="saveCopyForm" class="form">
+        <label for="copyName">Name for the copy</label>
+        <input id="copyName" type="text" maxlength="100" required>
+        <button class="apply" type="submit">Save copy</button>
+        <p id="saveCopyMessage" role="status"></p>
+      </form>
+    </dialog>
+    <dialog id="reviewDialog" aria-labelledby="reviewTitle">
+      <div class="bar"><strong id="reviewTitle">Human review</strong></div>
+      <form id="reviewForm" class="form">
+        <p id="reviewQuestion" hidden></p>
+        <section aria-labelledby="reviewSource">
+          <h3 id="reviewSource">Incoming result</h3>
+          <div id="reviewIncoming" tabindex="0"></div>
+          <p id="reviewFiles" class="note" hidden></p>
+        </section>
+        <div id="reviewOptionField" hidden>
+          <label for="reviewOption">Choose an option</label>
+          <select id="reviewOption"></select>
+        </div>
+        <div id="reviewResponseField">
+          <label id="reviewResponseLabel" for="reviewResponse">Written response (optional)</label>
+          <textarea id="reviewResponse" rows="4"></textarea>
+        </div>
+        <p id="reviewDraftStatus" class="note" role="status" hidden></p>
+        <div class="review-actions">
+          <button id="reviewLater" type="button">Review later</button>
+          <button id="submitReview" type="button" class="apply">Continue</button>
+        </div>
       </form>
     </dialog>
     <dialog id="archives" aria-labelledby="archiveTitle">
@@ -131,12 +168,12 @@
         <strong id="archiveTitle">Session archives</strong
         ><button id="closeArchives" aria-label="Close archives">×</button>
       </div>
-      <p>Download the execution trace, workflow and files together.</p>
+      <p>View a saved execution log or download its workflow, prompts and files.</p>
       <ul id="savedSessions"></ul>
     </dialog>
     <footer>
       <span><b>●</b> <span id="status">Ready to run</span></span
-      ><span>SKILL ARCADE &nbsp; / &nbsp; v1.0</span>
+      ><span>Skill-graph &nbsp; / &nbsp; v1.0</span>
     </footer>
     <script type="module" src="/app.js"></script>
   </body>
