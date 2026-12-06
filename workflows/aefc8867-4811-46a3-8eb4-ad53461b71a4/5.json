@@ -1,0 +1,367 @@
+{
+  "name": "Software-dev2",
+  "flow": {
+    "skills": [
+      {
+        "id": "06d1d6f2-7223-46ca-ba1e-8bbd6a8018e3",
+        "name": "rb-create-implementation-plan",
+        "color": "#d4e4df",
+        "x": 0.6246530519671042,
+        "y": -0.1503336581593914,
+        "type": 6,
+        "prompt": "Plan for the software in the Initial prompt and the reviewed requirements. Keep the plan proportional to the request and specify the exact deliverables and verification commands. Before implementation, run a small capability check from this workspace for any runner essential to technical acceptance, such as a required compiler, service, or browser. Record what ran and any environment blocker. Put subjective feedback and release decisions at Human review. When the brief requires a browser or local service, plan an executable acceptance test in the isolated runner attached to implementation. That runner provides Chromium via Playwright and a private loopback interface after the implementation turn. A browser launch or port bind inside the Codex shell does not preflight this runner. Describe the required assertions and list the actual deliverable files to return to the runner.",
+        "skillPath": "/Users/richardbailey/GitHub/rb-skills/rb-create-implementation-plan/SKILL.md",
+        "creativity": 60,
+        "provider": "codex"
+      },
+      {
+        "id": "22529802-d833-46bf-a092-4307e3d40309",
+        "name": "rb-create-prd",
+        "color": "#d4e4df",
+        "x": 0.08117307229434119,
+        "y": -0.14241005561343023,
+        "type": 6,
+        "prompt": "Use the Initial prompt as the software brief. Preserve the requested platform, dependencies, delivery format, and constraints. Record reasonable defaults explicitly and distinguish decisions that require user input from requirements that can be clarified from existing evidence. Separate technical acceptance checks from any later human acceptance or release decision. On a major rewrite requested in Human review, revise the existing requirements first. Treat the reviewer’s written changes as the current brief for affected requirements. Retain unaffected requirements and explicitly update the acceptance checks affected by the decision.",
+        "skillPath": "/Users/richardbailey/GitHub/rb-skills/rb-create-prd/SKILL.md",
+        "creativity": 60,
+        "provider": "codex"
+      },
+      {
+        "id": "5c7ce88e-41c3-4e1d-a2dc-18c8c136020c",
+        "name": "rb-build-test-suite",
+        "color": "#d4e4df",
+        "x": 0.5322274856250506,
+        "y": 0.8747838260995139,
+        "type": 6,
+        "prompt": "Reuse existing project checks and independent evidence where they still match the current candidate. Use the rb-audit-test-suite local coordinator in the run workspace and keep current audit state in the directory supplied for If 4. After a repair, assess the changed candidate in the next round of the existing audit within its limit. Preserve state and logs and report the recorded result or the missing evidence. For a new audit cycle after a major rewrite, initialise the supplied state directory for the revised requirements and candidate. Treat earlier cycles as historical evidence. Update any tests affected by the authorised change, and obtain independent review of this cycle’s candidate. For repairs within this cycle, retain its state and use the next round.",
+        "skillPath": "/Users/richardbailey/GitHub/rb-skills/rb-build-test-suite/SKILL.md",
+        "creativity": 60,
+        "provider": "codex",
+        "auditTarget": "026aa540-d1aa-4699-9390-83d1419af304"
+      },
+      {
+        "id": "69a4e872-bc29-402b-b77f-c6f9089da064",
+        "name": "rb-architecture-review",
+        "color": "#d4e4df",
+        "x": 0.9905944952631557,
+        "y": 0.874674667716888,
+        "type": 6,
+        "prompt": "",
+        "skillPath": "/Users/richardbailey/GitHub/rb-skills/rb-architecture-review/SKILL.md",
+        "creativity": 60,
+        "provider": "codex"
+      },
+      {
+        "id": "2f3eb728-45ac-454a-9867-99f580f61507",
+        "name": "rb-diagnose",
+        "color": "#d4e4df",
+        "x": 0.32290160732602974,
+        "y": 0.8733514774807954,
+        "type": 6,
+        "prompt": "",
+        "skillPath": "/Users/richardbailey/GitHub/rb-skills/rb-diagnose/SKILL.md",
+        "creativity": 60,
+        "provider": "codex",
+        "auditTarget": "026aa540-d1aa-4699-9390-83d1419af304"
+      },
+      {
+        "id": "9db010e9-be1e-4263-bb42-0439a3424563",
+        "name": "Review",
+        "color": "#ffbfd2",
+        "x": 0.3428046687905939,
+        "y": -0.1497762296237732,
+        "type": 2,
+        "system": "Review the current files against the goal and acceptance criteria. Identify specific defects or approve. Choose the outgoing route whose condition matches the result.",
+        "prompt": "Assess whether the software requirements and acceptance checks are ready for planning. Give a concrete reason for the selected route.",
+        "creativity": 60,
+        "provider": "codex",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": ""
+      },
+      {
+        "id": "b7a5f965-5d6a-46fe-b2da-20e2aea0665d",
+        "name": "Review 2",
+        "color": "#ffbfd2",
+        "x": 0.9075284046016893,
+        "y": -0.1362081593687048,
+        "type": 2,
+        "system": "Review the current files against the goal and acceptance criteria. Identify specific defects or approve. Choose the outgoing route whose condition matches the result.",
+        "prompt": "Assess whether the implementation plan is ready to execute. Use the recorded runner preflight evidence when the brief requires it. Treat the isolated runner as the planned execution environment for browser or loopback checks when needed. Its actual result is recorded after implementation.",
+        "creativity": 60,
+        "provider": "codex",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": ""
+      },
+      {
+        "id": "2fc79f90-ad59-4db7-8725-3cf3207608b8",
+        "name": "Review 3",
+        "color": "#ffbfd2",
+        "x": 1.0934694963977325,
+        "y": 0.5156132532694724,
+        "type": 2,
+        "system": "Review the current files against the goal and acceptance criteria. Identify specific defects or approve. Choose the outgoing route whose condition matches the result.",
+        "prompt": "Review the implementation and technical acceptance evidence. Choose diagnosis for a concrete fixable implementation defect or technical regression. Choose Human input needed for essential missing evidence, external capabilities, or decisions that software edits cannot supply. If the software is technically ready for review and audit, continue to architecture review and carry outstanding subjective or release decisions to the final Human review. When a technical acceptance check required by the brief remains unrun and equivalent evidence is unavailable, use Human input needed. Name the missing check, the reason it could not run, and the exact evidence needed to continue. Carry optional checks and checks reserved for the final reviewer to Human review with their status stated explicitly. Use the isolated test result recorded by Skill-graph when this brief requires a live check. A missing or malformed test bundle is a fixable verification defect. A runner that cannot start needs external capability. A test assertion failure needs diagnosis. Use the successful runner result only for the candidate and checks it actually exercised.",
+        "creativity": 60,
+        "provider": "codex",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": ""
+      },
+      {
+        "id": "9e66d070-d931-42ff-a675-769f420686ec",
+        "name": "Review 4",
+        "color": "#ffbfd2",
+        "x": 0.3582422209050805,
+        "y": 1.2422137252528977,
+        "type": 2,
+        "system": "Review the current files against the goal and acceptance criteria. Identify specific defects or approve. Choose the outgoing route whose condition matches the result.",
+        "prompt": "Summarise the recorded audit round, commands and independent review. If 4 will validate the coordinator evidence and choose the test route. In the result shown to the reviewer, distinguish checks that passed, failed, or remain pending. Give the location and scope of any external evidence and the exact next action for pending checks. The local audit verdict applies to the checks declared in the audit. For any required isolated test, name its recorded exit outcome and assertions exercised. Check that its tested deliverable digests still match the current candidate. Report any absent, failed or stale live evidence as unresolved.",
+        "creativity": 60,
+        "provider": "codex",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": "",
+        "auditTarget": "026aa540-d1aa-4699-9390-83d1419af304"
+      },
+      {
+        "id": "026aa540-d1aa-4699-9390-83d1419af304",
+        "name": "If 4",
+        "color": "#f8df92",
+        "x": 0.13302926311343832,
+        "y": 1.0781586897999886,
+        "kind": "if",
+        "prompt": "",
+        "auditFolder": ".suite-audit-state",
+        "retryLimit": 2
+      },
+      {
+        "id": "e6fb6e9d-0eca-46e8-8bcf-6207cb8e1ecc",
+        "name": "Human review",
+        "color": "#c7e1ee",
+        "x": 0.2074231385834797,
+        "y": 0.44884561488795116,
+        "kind": "human-review",
+        "prompt": "Review the software and the technical evidence. Complete any human acceptance checks or release decision required in the Initial prompt. Record relevant observations or remaining follow-up. Use the audit result and the Review 4 summary to decide whether the evidence satisfies the brief. When a required check is still pending, use Review later while you gather the evidence. Choose Accept and write documentation once you accept the build. Choose Request a major rewrite when the requirements need to change, and explain the changes and what to retain.",
+        "responseMode": "optional"
+      },
+      {
+        "id": "4745476c-9bd2-46d8-9563-89a5f48c4613",
+        "name": "rb-diagnose 2",
+        "color": "#d4e4df",
+        "x": 1.1978782266133108,
+        "y": 0.8802172796754698,
+        "type": 6,
+        "prompt": "Diagnose the concrete defect or technical regression identified by Review 3. Use the existing implementation and evidence. State the smallest justified repair or request the missing input if the blocker is outside the software.",
+        "skillPath": "/Users/richardbailey/GitHub/rb-skills/rb-diagnose/SKILL.md",
+        "creativity": 60,
+        "provider": "codex"
+      },
+      {
+        "id": "65f2976e-633f-46f6-b6d5-b75eaca4ebaf",
+        "name": "rb-execute-plan",
+        "color": "#d4e4df",
+        "x": 1.2476667912240313,
+        "y": 0.0941997034843484,
+        "type": 6,
+        "prompt": "Implement the reviewed plan in the delivery format requested in the Initial prompt. Report the commands and checks that ran, with their evidence. Distinguish a code defect, a missing capability or decision, and technical readiness for audit. Treat any human feedback in this session as evidence with its stated scope. Carry outstanding human release decisions to Human review. For required live checks, write a runnable test and the isolated test manifest in the workspace. Return both with the complete delivery files they exercise so the app runs the checks automatically. Report the live checks as awaiting runner execution at the end of your turn.",
+        "skillPath": "/Users/richardbailey/GitHub/rb-skills/rb-execute-plan/SKILL.md",
+        "creativity": 60,
+        "provider": "codex",
+        "isolatedTests": true
+      },
+      {
+        "id": "04f20783-fc5c-4f91-a7bc-f92fb190f060",
+        "name": "Review 5",
+        "color": "#ffbfd2",
+        "x": 0.7435802926409125,
+        "y": 0.8751850100768548,
+        "type": 2,
+        "system": "Review the current files against the goal and acceptance criteria. Identify specific defects or approve. Choose the outgoing route whose condition matches the result.",
+        "prompt": "Check the architecture findings for issues that block testing the current software. Distinguish required design changes from improvements that can be deferred.",
+        "creativity": 60,
+        "provider": "codex",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": ""
+      },
+      {
+        "id": "c6c7be4c-8f4c-490d-80af-d5da8d321ece",
+        "name": "Human input needed",
+        "kind": "human-review",
+        "x": 0.47315739284675395,
+        "y": 0.44509977459906014,
+        "color": "#c7e1ee",
+        "responseMode": "required",
+        "prompt": "The preceding review identified a decision, external capability, or evidence needed to continue. Provide the missing information, identify the evidence, or record the agreed approach. Choose the stage that should apply your response."
+      },
+      {
+        "id": "6965ad71-0a11-4c4c-acc3-12954a437c76",
+        "name": "Document",
+        "color": "#f8df92",
+        "x": -0.06263921802243563,
+        "y": 0.5106925592599892,
+        "type": 5,
+        "system": "Write concise usage documentation grounded in the current files and session goal.",
+        "prompt": "Inspect the actual approved deliverable files and relevant verification evidence in the current run workspace before writing. Return a single USAGE.md in files with prerequisites, setup, the exact start or run command, and at least one example grounded in the approved build. Use the current product behaviour and any accepted documentation feedback. In the step result, identify the build files you read. Keep the application files as approved.",
+        "creativity": 60,
+        "provider": "codex",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": "",
+        "readWorkspace": true
+      }
+    ],
+    "edges": [
+      [
+        "22529802-d833-46bf-a092-4307e3d40309",
+        "9db010e9-be1e-4263-bb42-0439a3424563",
+        ""
+      ],
+      [
+        "9db010e9-be1e-4263-bb42-0439a3424563",
+        "22529802-d833-46bf-a092-4307e3d40309",
+        "Revise the requirements when the available evidence can resolve specific gaps or conflicts."
+      ],
+      [
+        "9db010e9-be1e-4263-bb42-0439a3424563",
+        "06d1d6f2-7223-46ca-ba1e-8bbd6a8018e3",
+        "Plan the implementation when the requirements and acceptance checks are ready."
+      ],
+      [
+        "06d1d6f2-7223-46ca-ba1e-8bbd6a8018e3",
+        "b7a5f965-5d6a-46fe-b2da-20e2aea0665d",
+        ""
+      ],
+      [
+        "5c7ce88e-41c3-4e1d-a2dc-18c8c136020c",
+        "9e66d070-d931-42ff-a675-769f420686ec",
+        ""
+      ],
+      [
+        "9e66d070-d931-42ff-a675-769f420686ec",
+        "026aa540-d1aa-4699-9390-83d1419af304",
+        ""
+      ],
+      [
+        "026aa540-d1aa-4699-9390-83d1419af304",
+        "2f3eb728-45ac-454a-9867-99f580f61507",
+        "fail"
+      ],
+      [
+        "2fc79f90-ad59-4db7-8725-3cf3207608b8",
+        "4745476c-9bd2-46d8-9563-89a5f48c4613",
+        "Diagnose a concrete fixable defect or failing technical check caused by the implementation."
+      ],
+      [
+        "65f2976e-633f-46f6-b6d5-b75eaca4ebaf",
+        "2fc79f90-ad59-4db7-8725-3cf3207608b8",
+        ""
+      ],
+      [
+        "4745476c-9bd2-46d8-9563-89a5f48c4613",
+        "65f2976e-633f-46f6-b6d5-b75eaca4ebaf",
+        ""
+      ],
+      [
+        "2f3eb728-45ac-454a-9867-99f580f61507",
+        "5c7ce88e-41c3-4e1d-a2dc-18c8c136020c",
+        ""
+      ],
+      [
+        "2fc79f90-ad59-4db7-8725-3cf3207608b8",
+        "69a4e872-bc29-402b-b77f-c6f9089da064",
+        "Continue to architecture review when the implementation and technical evidence support an audit. Carry subjective feedback and release decisions forward."
+      ],
+      [
+        "026aa540-d1aa-4699-9390-83d1419af304",
+        "e6fb6e9d-0eca-46e8-8bcf-6207cb8e1ecc",
+        "pass"
+      ],
+      [
+        "69a4e872-bc29-402b-b77f-c6f9089da064",
+        "04f20783-fc5c-4f91-a7bc-f92fb190f060",
+        ""
+      ],
+      [
+        "b7a5f965-5d6a-46fe-b2da-20e2aea0665d",
+        "65f2976e-633f-46f6-b6d5-b75eaca4ebaf",
+        "Execute the reviewed plan when the requirement coverage, delivery format and technical checks are ready."
+      ],
+      [
+        "b7a5f965-5d6a-46fe-b2da-20e2aea0665d",
+        "06d1d6f2-7223-46ca-ba1e-8bbd6a8018e3",
+        "Revise a specific, fixable gap in the implementation plan or its verification."
+      ],
+      [
+        "04f20783-fc5c-4f91-a7bc-f92fb190f060",
+        "06d1d6f2-7223-46ca-ba1e-8bbd6a8018e3",
+        "Revise the plan if a specific architecture finding blocks testing or acceptance."
+      ],
+      [
+        "04f20783-fc5c-4f91-a7bc-f92fb190f060",
+        "5c7ce88e-41c3-4e1d-a2dc-18c8c136020c",
+        "Build and audit the test suite when architecture review found no issue blocking the audit."
+      ],
+      [
+        "9db010e9-be1e-4263-bb42-0439a3424563",
+        "c6c7be4c-8f4c-490d-80af-d5da8d321ece",
+        "Ask the user for a requirements decision or information essential to planning."
+      ],
+      [
+        "b7a5f965-5d6a-46fe-b2da-20e2aea0665d",
+        "c6c7be4c-8f4c-490d-80af-d5da8d321ece",
+        "Ask the user for missing authority, an essential runner or an unresolved implementation decision."
+      ],
+      [
+        "2fc79f90-ad59-4db7-8725-3cf3207608b8",
+        "c6c7be4c-8f4c-490d-80af-d5da8d321ece",
+        "Ask the user for essential missing technical evidence, external capability, access, or a decision beyond a code fix."
+      ],
+      [
+        "04f20783-fc5c-4f91-a7bc-f92fb190f060",
+        "c6c7be4c-8f4c-490d-80af-d5da8d321ece",
+        "Ask the user for an external decision or evidence needed to assess an architecture blocker."
+      ],
+      [
+        "c6c7be4c-8f4c-490d-80af-d5da8d321ece",
+        "22529802-d833-46bf-a092-4307e3d40309",
+        "Update the requirements"
+      ],
+      [
+        "c6c7be4c-8f4c-490d-80af-d5da8d321ece",
+        "06d1d6f2-7223-46ca-ba1e-8bbd6a8018e3",
+        "Update the implementation plan"
+      ],
+      [
+        "c6c7be4c-8f4c-490d-80af-d5da8d321ece",
+        "65f2976e-633f-46f6-b6d5-b75eaca4ebaf",
+        "Continue implementation or verification"
+      ],
+      [
+        "e6fb6e9d-0eca-46e8-8bcf-6207cb8e1ecc",
+        "6965ad71-0a11-4c4c-acc3-12954a437c76",
+        "Accept and write documentation"
+      ],
+      [
+        "e6fb6e9d-0eca-46e8-8bcf-6207cb8e1ecc",
+        "22529802-d833-46bf-a092-4307e3d40309",
+        "Request a major rewrite",
+        "rewrite"
+      ]
+    ],
+    "entry": "22529802-d833-46bf-a092-4307e3d40309",
+    "max": 100,
+    "initialPrompt": {
+      "x": -0.06324508203345465,
+      "y": 0.3218548144977318
+    },
+    "providerDefaults": {
+      "provider": "codex",
+      "localAddress": "http://127.0.0.1:1234/v1",
+      "localModel": "",
+      "codexModel": "gpt-6.2-sol",
+      "reasoningEffort": "high"
+    },
+    "runOptions": {
+      "pauseOnRepeat": true,
+      "browserPreflight": false
+    }
+  },
+  "revision": 5
+}

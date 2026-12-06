@@ -9,7 +9,7 @@ import { checkBrowser, workspaceSandboxConfig } from "./browser-preflight.js";
 import { isolatedManifest, runIsolatedTests } from "./isolated-tests.js";
 import { codexRequest, installedSkills, localCodexFlags } from "./skill-catalog.js";
 import { codexSkillMessages, readPrompts, writePrompt } from "./prompt-records.js";
-import { apiBase, codexLocalProviders, isCodexProvider, isControlBlock, isHumanReview, isIfBlock, isPromptMessage, reasoningEfforts, reviewResponseLimit, reviewResponseModes, usesSkillOutcome, validModelId, validOutcomeLabel } from "./public/provider-config.js";
+import { apiBase, codexLocalProviders, isCodexProvider, isControlBlock, isHumanReview, isIfBlock, isPromptMessage, reasoningEfforts, reviewResponseLimit, reviewResponseModes, rewriteRoute, usesSkillOutcome, usesTestAudit, validModelId, validOutcomeLabel } from "./public/provider-config.js";
 import { readTestOutcome, validAuditFolder } from "./audit-outcome.js";
 import { listWorkflows, readWorkflow, saveWorkflow } from "./workflows.js";
 import {
@@ -86,6 +86,9 @@ function validate(flow, requirePrompt = true) {
       throw invalid("Invalid skill definition.");
     if (skill.isolatedTests !== undefined && (typeof skill.isolatedTests !== "boolean" || isControlBlock(skill)))
       throw invalid("Enable isolated tests on a skill, using a boolean setting.");
+    if (skill.readWorkspace !== undefined && (typeof skill.readWorkspace !== "boolean" || isControlBlock(skill) ||
+        (skill.readWorkspace && (!isCodexProvider(skill.provider) || skill.skillPath))))
+      throw invalid("Enable read-only workspace access on a bundled or custom Codex skill.");
     nodes.set(skill.id, skill);
     if (isControlBlock(skill)) {
       if (skill.skillPath !== undefined)
@@ -141,8 +144,14 @@ function validate(flow, requirePrompt = true) {
   const messageRoutes = new Set();
   const ifRoutes = new Map();
   const reviewRoutes = new Map();
-  for (const [source, destination, outcome] of flow.edges) {
+  for (const skill of flow.skills) {
+    if (skill.auditTarget !== undefined && (isControlBlock(skill) || !usesTestAudit(nodes.get(skill.auditTarget))))
+      throw invalid("Choose a test-audit If block for the skill’s audit evidence.");
+  }
+  for (const [source, destination, outcome, action] of flow.edges) {
     const node = nodes.get(source);
+    if (action !== undefined && (action !== rewriteRoute || !isHumanReview(node) || node.responseMode === "none"))
+      throw invalid("A rewrite route must start at Human review and accept written feedback.");
     if (isHumanReview(node)) {
       const choices = reviewRoutes.get(source) ?? new Map();
       const label = (outcome.trim() || nodes.get(destination).name.trim()).toLowerCase();
@@ -171,7 +180,9 @@ function validate(flow, requirePrompt = true) {
   if (requirePrompt && flow.skills.some((skill) => usesSkillOutcome(skill) && (ifRoutes.get(skill.id)?.size ?? 0) < 2))
     throw invalid("Connect at least two outcome routes to each If block that uses skill outcomes.");
 }
-async function codexStep(dir, thread, skill, prompt, signal, { useTools = false, schemaInPrompt = false, outputSchema } = {}) {
+async function codexStep(dir, thread, skill, prompt, signal, { workspaceAccess, schemaInPrompt = false, outputSchema } = {}) {
+  const useTools = Boolean(workspaceAccess);
+  const writable = workspaceAccess === "write";
   const local = skill.provider === "codex-local";
   const model = local ? skill.codexLocalModel : skill.model;
   const scratch = await mkdtemp(path.join(tmpdir(), "skill-arcade-"));
@@ -186,7 +197,7 @@ async function codexStep(dir, thread, skill, prompt, signal, { useTools = false,
       "exec",
       ...(local ? ["--oss", "--local-provider", skill.codexLocalProvider, ...localCodexFlags] : []),
       "--sandbox",
-      useTools ? "workspace-write" : "read-only",
+      writable ? "workspace-write" : "read-only",
       ...(thread ? ["resume"] : []),
       "--json",
       "--skip-git-repo-check",
@@ -194,7 +205,7 @@ async function codexStep(dir, thread, skill, prompt, signal, { useTools = false,
       'approval_policy="never"',
       "-c",
       `features.shell_tool=${useTools}`,
-      ...(useTools ? workspaceSandboxConfig : []),
+      ...(writable ? workspaceSandboxConfig : []),
       ...(schemaInPrompt ? [] : ["--output-schema", turnSchema]),
       "--output-last-message",
       output,
@@ -301,9 +312,12 @@ async function step(dir, expected, signal, review) {
   let thread = last?.thread ?? null;
   const workspace = path.join(dir, "workspace");
   const number = history.length + 1;
+  const rewriteIndex = history.findLastIndex((prior) => prior.humanReview?.rewrite);
+  const auditFolder = (gate) => rewriteIndex < 0 ? gate.auditFolder :
+    `.skill-graph-audits/rewrite-${history[rewriteIndex].number}/if-${flow.skills.indexOf(gate) + 1}`;
   const routes = flow.edges
     .filter(([from]) => from === cursor)
-    .map(([, id, when]) => ({ id, name: nodes.get(id).name, when }));
+    .map(([, id, when, action]) => ({ id, name: nodes.get(id).name, when, ...(action === rewriteRoute && { rewrite: true }) }));
   function finish(reply, next, decision = {}) {
     signal.throwIfAborted();
     const limited = Boolean(next && number >= flow.max);
@@ -320,7 +334,9 @@ async function step(dir, expected, signal, review) {
     }, reply);
   }
   if (isHumanReview(skill)) {
-    const options = routes.map(({ id, name, when }) => ({ id, label: when.trim() || name.trim() }));
+    const options = routes.map(({ id, name, when, rewrite }) => ({
+      id, label: when.trim() || name.trim(), ...(rewrite && { requiresFeedback: true }),
+    }));
     const responseMode = skill.responseMode ?? "optional";
     if (review === undefined) {
       const source = last ? {
@@ -345,11 +361,15 @@ async function step(dir, expected, signal, review) {
     if ((options.length > 0 && !chosen) || (options.length === 0 && destination !== null))
       throw invalid("Choose an available human review option.");
     const route = routes.find(({ id }) => id === destination);
+    if (route?.rewrite && !response.trim()) throw invalid("Enter feedback describing the requested rewrite.");
     const message = [
       chosen ? `Decision · ${chosen.label} → ${route.name}` : "Review completed",
       ...(response ? ["Written response\n" + response] : []),
+      ...(route?.rewrite ? ["A fresh audit cycle starts with the revised build."] : []),
     ].join("\n\n");
-    return finish({ message, files: [] }, destination, { humanReview: { route: destination, response } });
+    return finish({ message, files: [] }, destination, {
+      humanReview: { route: destination, response, ...(route?.rewrite && { rewrite: true }) },
+    });
   }
   if (review !== undefined) throw invalid("The current step is not waiting for human review.");
   if (isPromptMessage(skill)) {
@@ -378,22 +398,23 @@ async function step(dir, expected, signal, review) {
   }
   if (isIfBlock(skill)) {
     if (routes.length !== 2) throw invalid(`Connect both Pass and Fail routes for “${skill.name}”.`, 409);
-    const outcome = await readTestOutcome(workspace, skill.auditFolder, signal);
+    const folder = auditFolder(skill);
+    const outcome = await readTestOutcome(workspace, folder, signal);
     const route = routes.find((route) => route.when === outcome.route);
     const lines = [
       "Condition · verified local test outcome",
-      `Evidence · ${skill.auditFolder}/state.json · round ${outcome.round}`,
+      `Evidence · ${folder}/state.json · round ${outcome.round}`,
       `Observed · ${outcome.state}`,
       ...outcome.checks.map(({ id, outcome, exit_code }) =>
         `${id} · ${outcome}${exit_code == null ? "" : ` (exit ${exit_code})`}`),
       ...(outcome.review ? [`Audit review · ${outcome.review}`] : []),
     ];
-    const decision = { auditDecision: { round: outcome.round, outcome: outcome.route } };
+    const decision = { auditDecision: { round: outcome.round, outcome: outcome.route, folder } };
     if (skill.retryLimit !== undefined) {
-      const previous = history.filter((prior) => prior.skill === cursor && prior.auditDecision);
+      const previous = history.slice(rewriteIndex + 1).filter((prior) => prior.skill === cursor && prior.auditDecision);
       const latest = previous.at(-1);
       if (latest && outcome.round <= latest.auditDecision.round)
-        throw invalid(`Test must record a new audit round in ${skill.auditFolder} after a repair. Latest recorded round is ${outcome.round}.`, 409);
+        throw invalid(`Test must record a new audit round in ${folder} after a repair. Latest recorded round is ${outcome.round}.`, 409);
       if (outcome.route === "fail") {
         const used = previous.filter((prior) => prior.auditDecision.outcome === "fail" && prior.next).length;
         const stopReason = used >= skill.retryLimit ? "Retry limit reached" :
@@ -451,10 +472,11 @@ async function step(dir, expected, signal, review) {
     ? previous : undefined;
   const outcomeSchema = outcomes.length ? skillOutcomeSchema(outcomes) : undefined;
   const outputSchema = guarded ? guardedRouteSchema(outcomeSchema) : outcomeSchema;
+  const toolInstructions = skill.readWorkspace ? "Use read-only tools to inspect the files in this run’s workspace." : "Do not use tools.";
   const sections = [
     nativeSkill
       ? `Use [$${nativeSkill.name}](${nativeSkill.path}). Resolve supporting files relative to the skill folder.`
-      : "Do not use tools.\n\nSkill instructions:\n" + skill.system,
+      : toolInstructions + "\n\nSkill instructions:\n" + skill.system,
     ...(skill.prompt ? ["Step directions: " + skill.prompt] : []),
     "Return the result in message and the full contents of new or changed deliverables in files, with relative paths.",
     routes.length > 1
@@ -467,6 +489,20 @@ async function step(dir, expected, signal, review) {
       ...(lastBlocker ? [`The preceding visit to this block chose ${nodes.get(lastBlocker.next)?.name ?? "a repair route"} for blocker “${lastBlocker.blocker}”.`] : []),
     ] : []),
   ];
+  if (skill.auditTarget) {
+    const gate = nodes.get(skill.auditTarget);
+    const folder = auditFolder(gate);
+    sections.push(`Audit evidence for ${gate.name}: ${folder}/state.json. Use ${folder} as the coordinator state directory and create its parent directory if needed.`);
+    if (rewriteIndex >= 0) sections.push("A human requested a major rewrite. Use the audit directory for this cycle. Keep audit state from earlier cycles as historical evidence.");
+  }
+  const reviewed = last?.humanReview && !last.humanReview.rewrite ? history.at(-2) : undefined;
+  if (skill.readWorkspace && reviewed?.auditDecision?.outcome === "pass") {
+    const folder = reviewed.auditDecision.folder ?? auditFolder(nodes.get(reviewed.skill));
+    const evidence = await readTestOutcome(workspace, folder, signal);
+    if (evidence.route !== "pass" || evidence.round !== reviewed.auditDecision.round)
+      throw invalid("The approved audit no longer matches this build. Review the audit evidence before continuing.", 409);
+    sections.push(`Approved audit evidence: ${folder}/state.json, round ${evidence.round}. Read the approved software files from the workspace before writing documentation.`);
+  }
   if (nativeSkill && flow.runOptions?.browserPreflight &&
       !history.some((prior) => nodes.get(prior.skill)?.skillPath)) {
     const { preflight } = await readRunDiagnostics(dir);
@@ -523,7 +559,7 @@ async function step(dir, expected, signal, review) {
     const attempt = await writePrompt(dir, number, record);
     try {
       ({ reply, thread } = await codexStep(workspace, thread, skill, prompt, signal, {
-        useTools: Boolean(nativeSkill),
+        workspaceAccess: nativeSkill ? "write" : skill.readWorkspace ? "read" : undefined,
         schemaInPrompt,
         outputSchema,
       }));

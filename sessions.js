@@ -1,9 +1,14 @@
+import { constants } from "node:fs";
 import {
   appendFile,
+  chmod,
+  lstat,
   mkdir,
   mkdtemp,
+  open,
   readFile,
   readdir,
+  realpath,
   rename,
   rm,
   stat,
@@ -67,6 +72,28 @@ function artifactPath(name) {
   return name;
 }
 
+async function workspaceExecuteBits(workspace, relative, size, readExpected) {
+  const source = path.join(workspace, relative);
+  try {
+    const candidate = await lstat(source);
+    if (!candidate.isFile() || !(candidate.mode & 0o111) || candidate.size !== size || await realpath(source) !== source)
+      return 0;
+    const handle = await open(source, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const opened = await handle.stat();
+      if (opened.dev !== candidate.dev || opened.ino !== candidate.ino || opened.size !== size || await realpath(source) !== source)
+        return 0;
+      const expected = await readExpected();
+      return (await handle.readFile()).equals(expected) ? opened.mode & 0o111 : 0;
+    } finally {
+      await handle.close();
+    }
+  } catch (error) {
+    if (["ENOENT", "ENOTDIR", "ELOOP", "EACCES", "EPERM"].includes(error.code)) return 0;
+    throw error;
+  }
+}
+
 export async function readRun(dir) {
   const flow = JSON.parse(
     await readFile(path.join(dir, "workflow.json"), "utf8"),
@@ -103,9 +130,11 @@ export function recordRunFailure(dir, number, error, category) {
 }
 export async function saveStep(dir, record, reply) {
   const name = "step-" + String(record.number).padStart(5, "0");
+  const workspace = path.join(await realpath(dir), "workspace");
   const staging = await mkdtemp(path.join(dir, ".pending-"));
   try {
     const files = [];
+    const executeBits = [];
     for (const file of reply.files) {
       const relative = artifactPath(file.path);
       if (
@@ -122,9 +151,15 @@ export async function saveStep(dir, record, reply) {
       const target = path.join(staging, "files", relative);
       await mkdir(path.dirname(target), { recursive: true });
       await writeFile(target, bytes, { flag: "wx" });
+      const bits = await workspaceExecuteBits(workspace, relative, bytes.length, () => bytes);
+      if (bits) {
+        await chmod(target, ((await stat(target)).mode & 0o666) | bits);
+        executeBits.push([relative, bits]);
+      }
       files.push(relative);
     }
     record.files = files;
+    record.fileExecuteBits = Object.fromEntries(executeBits);
     record.textFiles = reply.files
       .filter((f) => f.encoding === "utf8")
       .map((f) => f.path);
@@ -142,14 +177,29 @@ export async function downloadSession(id, res) {
   const dir = await sessionDirectory(id);
   const { flow, history } = await readRun(dir);
   const { preflight, failures } = await readRunDiagnostics(dir);
+  const workspace = path.join(await realpath(dir), "workspace");
+  const steps = [];
+  for (const step of history) {
+    const folder = "step-" + String(step.number).padStart(5, "0");
+    const files = [];
+    for (const name of step.files) {
+      const file = artifactPath(name);
+      const source = path.join(dir, folder, "files", file);
+      const { mode, size } = await stat(source);
+      const bits = step.fileExecuteBits
+        ? step.fileExecuteBits[file] & 0o111
+        : (mode & 0o111) || await workspaceExecuteBits(workspace, file, size, () => readFile(source));
+      files.push({ file, source, options: { mode: (mode & 0o100666) | bits } });
+    }
+    steps.push({ step, folder, files });
+  }
   const zip = new yazl.ZipFile();
   const latest = new Map();
   const trace = ["# Skill-graph run", flow.goal];
   zip.addFile(path.join(dir, "workflow.json"), id + "/workflow.json");
   if (preflight) zip.addFile(path.join(dir, "preflight.json"), id + "/preflight.json");
   if (failures) zip.addFile(path.join(dir, "failures.jsonl"), id + "/failures.jsonl");
-  for (const step of history) {
-    const folder = "step-" + String(step.number).padStart(5, "0");
+  for (const { step, folder, files } of steps) {
     trace.push("## " + step.number + ". " + step.name + "\n\n" + step.message);
     if (step.isolatedTest) {
       const { status, message, output } = step.isolatedTest;
@@ -159,14 +209,13 @@ export async function downloadSession(id, res) {
       path.join(dir, folder, "step.json"),
       id + "/" + folder + "/step.json",
     );
-    for (const file of step.files) {
-      const source = path.join(dir, folder, "files", file);
-      zip.addFile(source, id + "/" + folder + "/files/" + file);
-      latest.set(file, source);
+    for (const { file, source, options } of files) {
+      zip.addFile(source, id + "/" + folder + "/files/" + file, options);
+      latest.set(file, { source, options });
     }
   }
-  for (const [name, source] of latest)
-    zip.addFile(source, id + "/output/" + name);
+  for (const [name, { source, options }] of latest)
+    zip.addFile(source, id + "/output/" + name, options);
   for (const file of await archivedPromptFiles(dir))
     zip.addFile(file, id + "/" + path.relative(dir, file));
   zip.addBuffer(Buffer.from(trace.join("\n\n")), id + "/run.md");

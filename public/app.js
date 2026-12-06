@@ -1,4 +1,4 @@
-import { apiBase, codexLocalProviders, defaultCodexLocalProvider, defaultProvider, isCodexProvider, isControlBlock, isHumanReview, isIfBlock, isPromptMessage, reasoningEfforts, reviewResponseLimit, reviewResponseModes, sessionSkill, skillProvider, usesSkillOutcome, validModelId } from "./provider-config.js";
+import { apiBase, codexLocalProviders, defaultCodexLocalProvider, defaultProvider, isCodexProvider, isControlBlock, isHumanReview, isIfBlock, isPromptMessage, reasoningEfforts, reviewResponseLimit, reviewResponseModes, rewriteRoute, sessionSkill, skillProvider, usesSkillOutcome, usesTestAudit, validModelId } from "./provider-config.js";
 import { templates, plainType, art } from "./art.js";
 import { graph } from "./graph.js";
 import { fitCanvasAxis, fitCanvasView, maximumZoom, minimumZoom, nextZoom } from "./canvas-geometry.js";
@@ -251,7 +251,7 @@ function paths() {
   }));
   const labels = $("#routeLabels");
   labels.replaceChildren();
-  function route(a, b, color, hot, condition) {
+  function route(a, b, color, hot, labelText) {
     const dx = b.x - a.x,
       dy = b.y - a.y;
     const horiz = Math.abs(dx) > Math.abs(dy) * 1.7;
@@ -264,10 +264,10 @@ function paths() {
       my = (y1 + y2) / 2;
     const paired = state.edges.some((e) => e[0] === b.id && e[1] === a.id);
     const bend = paired ? sign * 28 * effectiveScale : 0;
-    if (condition) {
+    if (labelText) {
       const label = document.createElement("span");
-      label.textContent = condition;
-      label.title = condition;
+      label.textContent = labelText;
+      label.title = labelText;
       label.style.left = mx + (horiz ? 0 : bend * 0.75) + "px";
       label.style.top = my + (horiz ? bend * 0.75 : 0) - 12 * effectiveScale + "px";
       labels.append(label);
@@ -300,10 +300,12 @@ function paths() {
               "#67968a",
             ][get(b).type] ?? "#67968a",
         current?.[0] === a && current[1] === b,
-        isIfBlock(get(a)) && !usesSkillOutcome(get(a)) ? outcomeLabels[condition] : condition,
+        isIfBlock(get(a)) && !usesSkillOutcome(get(a)) && Object.hasOwn(outcomeLabels, condition)
+          ? outcomeLabels[condition]
+          : undefined,
       );
   const entry = positions.get(state.entry);
-  if (entry) route(positions.get(state.initialPrompt.id), entry, "#67968a", false, "");
+  if (entry) route(positions.get(state.initialPrompt.id), entry, "#67968a", false);
   if (temp && positions.has(start)) route(positions.get(start), { ...temp, width: 0, height: 0 }, "#77608e", true);
   draw(field.clientWidth, field.clientHeight, routes, effectiveScale);
 }
@@ -889,7 +891,10 @@ function inspector() {
       '<p class="note">Connect multiple destinations to offer a choice. Use Routes to name the options.</p>';
     const prompt = $("#reviewPrompt"), mode = $("#responseMode");
     prompt.value = a.prompt;
-    for (const [value, label] of Object.entries(reviewResponseModes)) mode.add(new Option(label, value));
+    const hasRewrite = state.edges.some(([from,,, action]) => from === a.id && action === rewriteRoute);
+    for (const [value, label] of Object.entries(reviewResponseModes)) {
+      if (value !== "none" || !hasRewrite) mode.add(new Option(label, value));
+    }
     mode.value = a.responseMode ?? "optional";
     prompt.disabled = mode.disabled = !!run;
     form.oninput = () => {
@@ -920,6 +925,9 @@ function inspector() {
         if (labels.size !== links.length || [...labels].some((label) => !Object.hasOwn(outcomeLabels, label)))
           links.forEach((edge, index) => edge[2] = Object.keys(outcomeLabels)[index]);
         a.auditFolder ??= ".suite-audit-state";
+      }
+      if (source.value === "skill") {
+        for (const block of state.skills) if (block.auditTarget === a.id) delete block.auditTarget;
       }
       a.outcomeSource = source.value;
       save();
@@ -957,7 +965,10 @@ function inspector() {
     form.innerHTML =
       '<label for="name">Skill name</label><input type="text" id="name" required maxlength="100">' + definition + '<label for="prompt">Step directions (optional)</label><textarea id="prompt"></textarea><div id="skillProvider"></div><div id="codexModelField"><label for="model">Codex model</label><input type="text" id="model" maxlength="100" placeholder="Local Codex default" title="Enter a model ID supported by your Codex CLI, or leave blank for its configured default."></div><div id="creativityField" hidden><label for="creativity">Creativity <span class="val">' +
       a.creativity +
-      '%</span></label><input type="range" min="0" max="100" id="creativity"><div class="range-ends"><span>Precise</span><span>Imaginative</span></div></div><label><input type="checkbox" id="isolatedTests"> Run isolated tests after this skill</label><button class="apply">✓ &nbsp; Save changes</button>';
+      '%</span></label><input type="range" min="0" max="100" id="creativity"><div class="range-ends"><span>Precise</span><span>Imaginative</span></div></div>' +
+      '<div id="readWorkspaceField" hidden><label><input type="checkbox" id="readWorkspace"> Read files in the run workspace</label></div>' +
+      '<div id="auditTargetField" hidden><label for="auditTarget">Audit evidence for</label><select id="auditTarget"></select></div>' +
+      '<label><input type="checkbox" id="isolatedTests"> Run isolated tests after this skill</label><button class="apply">✓ &nbsp; Save changes</button>';
     for (const key of ["name", "system", "prompt", "creativity", "model"]) {
       const el = form.querySelector("#" + key);
       if (!el) continue;
@@ -968,6 +979,14 @@ function inspector() {
     const isolatedTests = $("#isolatedTests");
     isolatedTests.checked = a.isolatedTests ?? false;
     isolatedTests.disabled = !!run;
+    const readWorkspace = $("#readWorkspace"), auditTarget = $("#auditTarget");
+    readWorkspace.checked = a.readWorkspace ?? false;
+    readWorkspace.disabled = auditTarget.disabled = !!run;
+    const gates = state.skills.filter(usesTestAudit);
+    $("#auditTargetField").hidden = !gates.length;
+    auditTarget.add(new Option("None", ""));
+    for (const gate of gates) auditTarget.add(new Option(gate.name, gate.id));
+    auditTarget.value = a.auditTarget ?? "";
     const readProvider = providerControls(
       $("#skillProvider"),
       a,
@@ -975,6 +994,7 @@ function inspector() {
       (provider) => {
         $("#codexModelField").hidden = provider !== "codex";
         $("#creativityField").hidden = provider !== "local";
+        $("#readWorkspaceField").hidden = Boolean(a.skillPath) || !isCodexProvider(provider);
       },
     );
     form.querySelector(".apply").disabled = !!run;
@@ -1001,6 +1021,10 @@ function inspector() {
       a.model = $("#model").value.trim();
       if (isolatedTests.checked) a.isolatedTests = true;
       else delete a.isolatedTests;
+      if (readWorkspace.checked && !$("#readWorkspaceField").hidden) a.readWorkspace = true;
+      else delete a.readWorkspace;
+      if (auditTarget.value) a.auditTarget = auditTarget.value;
+      else delete a.auditTarget;
       save();
       render();
       inspector();
@@ -1070,7 +1094,21 @@ function inspector() {
         inspector();
       };
       if (!message) caption.append(condition);
-      row.append(caption, remove);
+      row.append(caption);
+      if (humanReview) {
+        const rewriteLabel = document.createElement("label"), rewrite = document.createElement("input");
+        rewrite.type = "checkbox";
+        rewrite.checked = edge[3] === rewriteRoute;
+        rewrite.disabled = !!run || a.responseMode === "none";
+        rewrite.onchange = () => {
+          if (rewrite.checked) edge[3] = rewriteRoute;
+          else edge.length = 3;
+          save();
+        };
+        rewriteLabel.append(rewrite, " Major rewrite · require feedback and start a fresh audit");
+        row.append(rewriteLabel);
+      }
+      row.append(remove);
       form.append(row);
     }
     const del = document.createElement("button");
@@ -1079,7 +1117,8 @@ function inspector() {
     del.disabled = !!run;
     del.onclick = () => {
       state.skills = state.skills.filter((n) => n !== a);
-      state.edges = state.edges.filter((e) => !e.includes(a.id));
+      state.edges = state.edges.filter(([from, to]) => from !== a.id && to !== a.id);
+      for (const block of state.skills) if (block.auditTarget === a.id) delete block.auditTarget;
       selected = state.initialPrompt.id;
       if (state.entry === a.id) state.entry = state.skills[0]?.id;
       save();
@@ -1359,10 +1398,7 @@ function requestHumanReview({ name, prompt, source, options, responseMode, audit
   option.replaceChildren(new Option("Select an option", ""));
   for (const { id, label } of options) option.add(new Option(label, id));
   $("#reviewResponseField").hidden = responseMode === "none";
-  $("#reviewResponseLabel").textContent = responseMode === "required" ? "Written response" : "Written response (optional)";
-  response.required = responseMode === "required";
   response.maxLength = reviewResponseLimit;
-  response.setCustomValidity("");
   submit.textContent = choose ? "Continue" : options[0]?.label ?? "Finish review";
 
   let draft;
@@ -1373,6 +1409,16 @@ function requestHumanReview({ name, prompt, source, options, responseMode, audit
   option.value = choose && options.some(({ id }) => id === draft?.route) ? draft.route : "";
   response.value = responseMode !== "none" && typeof draft?.response === "string"
     ? draft.response.slice(0, reviewResponseLimit) : "";
+
+  function syncResponseRequirement() {
+    const selected = choose ? options.find(({ id }) => id === option.value) : options[0];
+    const rewrite = selected?.requiresFeedback;
+    response.required = responseMode === "required" || Boolean(rewrite);
+    $("#reviewResponseLabel").textContent = rewrite ? "Rewrite feedback (required)" :
+      response.required ? "Written response" : "Written response (optional)";
+    response.setCustomValidity("");
+  }
+  syncResponseRequirement();
 
   function saveDraft() {
     const review = { route: choose ? option.value : options[0]?.id ?? null, response: response.value };
@@ -1390,7 +1436,10 @@ function requestHumanReview({ name, prompt, source, options, responseMode, audit
     let decision;
     const close = () => dialog.close();
     $("#reviewLater").onclick = close;
-    option.oninput = saveDraft;
+    option.oninput = () => {
+      syncResponseRequirement();
+      saveDraft();
+    };
     response.oninput = () => {
       response.setCustomValidity("");
       saveDraft();
@@ -1398,7 +1447,7 @@ function requestHumanReview({ name, prompt, source, options, responseMode, audit
     form.onsubmit = (event) => event.preventDefault();
     submit.onclick = () => {
       if (response.required && !response.value.trim()) {
-        response.setCustomValidity("Enter a written response.");
+        response.setCustomValidity("Enter a written response before continuing.");
         response.reportValidity();
         return;
       }

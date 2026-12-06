@@ -19,6 +19,7 @@ export function isIfBlock(node) {
 
 export const reviewResponseModes = { optional: "Optional", required: "Required", none: "Off" };
 export const reviewResponseLimit = 10000;
+export const rewriteRoute = "rewrite";
 
 export function isHumanReview(node) {
   return node?.kind === "human-review";
@@ -26,6 +27,10 @@ export function isHumanReview(node) {
 
 export function usesSkillOutcome(node) {
   return isIfBlock(node) && node.outcomeSource === "skill";
+}
+
+export function usesTestAudit(node) {
+  return isIfBlock(node) && !usesSkillOutcome(node);
 }
 
 export function validOutcomeLabel(label) {

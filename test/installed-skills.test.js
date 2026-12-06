@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import { once } from "node:events";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { test } from "node:test";
 import { sessionSkill } from "../public/provider-config.js";
 
@@ -234,6 +234,55 @@ if (args[0] === 'sandbox') {
   assert.equal((await prompts(id, 2)).prompts[0].messages[0].content, review.prompt);
   const zip = Buffer.from(await (await fetch(base + `/api/sessions/${id}.zip`)).arrayBuffer());
   assert.ok(zip.includes(Buffer.from(`${id}/prompts/1/`)));
+
+  const { id: modeRun } = await post("/api/sessions", flow).then((response) => response.json());
+  const runFolder = path.join(dir, "sessions", modeRun);
+  const workFolder = path.join(runFolder, "workspace");
+  await mkdir(workFolder);
+  const { saveStep } = await import(pathToFileURL(path.join(dir, "sessions.js")).href);
+  const build = (number, outputs) => saveStep(runFolder, { number, name: "Build", message: "Saved files" }, {
+    files: Object.entries(outputs).map(([path, content]) => ({ path, content, encoding: "utf8" })),
+  });
+  const writeExecutable = async (file, contents, mode) => {
+    await writeFile(file, contents);
+    await chmod(file, mode);
+  };
+  const tool = path.join(workFolder, "tool");
+  await writeExecutable(tool, "first", 0o751);
+  await writeExecutable(path.join(workFolder, "different"), "new!", 0o755);
+  const outside = path.join(dir, "outside-executable");
+  await writeExecutable(outside, "same", 0o755);
+  await symlink(outside, path.join(workFolder, "alias"));
+  await build(1, { tool: "first", different: "old!", alias: "same", plain: "text" });
+  assert.equal((await stat(path.join(runFolder, "step-00001/files/tool"))).mode & 0o111, 0o111);
+  await writeExecutable(tool, "second", 0o700);
+  await build(2, { tool: "second" });
+  await build(3, { legacy: "saved", "legacy-different": "saved" });
+  const legacyRecord = path.join(runFolder, "step-00003/step.json");
+  const legacy = JSON.parse(await readFile(legacyRecord, "utf8"));
+  delete legacy.fileExecuteBits;
+  await writeFile(legacyRecord, JSON.stringify(legacy));
+  await writeExecutable(path.join(workFolder, "legacy"), "saved", 0o755);
+  await writeExecutable(path.join(workFolder, "legacy-different"), "other", 0o755);
+  await writeExecutable(path.join(workFolder, "plain"), "text", 0o755);
+
+  const download = await fetch(base + `/api/sessions/${modeRun}.zip`);
+  assert.equal(download.status, 200);
+  const modeZip = Buffer.from(await download.arrayBuffer());
+  const modes = JSON.parse(execFileSync("python3", ["-c", `
+import io, json, sys, zipfile
+with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as archive:
+    print(json.dumps({item.filename: (item.external_attr >> 16) & 0o111 for item in archive.infolist()}))
+`], { input: modeZip, encoding: "utf8" }));
+  assert.equal(modes[`${modeRun}/step-00001/files/tool`], 0o111);
+  assert.equal(modes[`${modeRun}/step-00002/files/tool`], 0o100);
+  assert.equal(modes[`${modeRun}/output/tool`], 0o100);
+  assert.equal(modes[`${modeRun}/output/different`], 0);
+  assert.equal(modes[`${modeRun}/output/alias`], 0);
+  assert.equal(modes[`${modeRun}/output/plain`], 0);
+  assert.equal(modes[`${modeRun}/step-00003/files/legacy`], 0o111);
+  assert.equal(modes[`${modeRun}/output/legacy`], 0o111);
+  assert.equal(modes[`${modeRun}/output/legacy-different`], 0);
   const saved = JSON.parse(await readFile(path.join(dir, "sessions", id, "workflow.json"), "utf8"));
   assert.equal(saved.skills[0].skillPath, installed);
   assert.equal(saved.skills[0].system, undefined);
@@ -589,6 +638,58 @@ if (args[0] === 'sandbox') {
     files: ["handoff.txt"],
   });
   assert.deepEqual((await advance(auditedHuman.id, 2)).awaitingReview, waitingAfterAudit);
+
+  const document = { ...plain, id: "document", name: "Document", readWorkspace: true };
+  const rewriteFlow = {
+    ...branchFlow,
+    skills: [{ ...linked, auditTarget: branch.id }, { ...branch, retryLimit: 2 }, human, document, repair],
+    edges: [[linked.id, branch.id, ""], [branch.id, human.id, "pass"], [branch.id, repair.id, "fail"],
+      [human.id, document.id, "Accept and write documentation"], [human.id, linked.id, "Request a major rewrite", "rewrite"]],
+  };
+  const candidate = await startBranch(rewriteFlow);
+  await auditState(candidate, "verified_local", "passed", 0);
+  await advance(candidate.id, 1);
+  const options = (await advance(candidate.id, 2)).awaitingReview.options;
+  assert.deepEqual(options, [{ id: document.id, label: "Accept and write documentation" },
+    { id: linked.id, label: "Request a major rewrite", requiresFeedback: true }]);
+  const respond = (expectedStep, route, response = "") => post("/api/step", { session: candidate.id, expectedStep, review: { route, response } });
+  const missingRewrite = await respond(2, linked.id, "  ");
+  assert.equal(missingRewrite.status, 400);
+  assert.match((await missingRewrite.json()).error, /feedback.*rewrite/i);
+  const originalEvidence = await readFile(path.join(candidate.evidence, "state.json"), "utf8");
+  const feedback = "Replace the original implementation.\nKeep the public input format.";
+  const rewritten = await respond(2, linked.id, feedback);
+  assert.equal(rewritten.status, 200);
+  const decisionToRewrite = await rewritten.json();
+  assert.deepEqual(decisionToRewrite.humanReview, { route: linked.id, response: feedback, rewrite: true });
+  assert.equal(decisionToRewrite.thread, candidate.thread);
+  await advance(candidate.id, 3);
+  const newAudit = ".skill-graph-audits/rewrite-3/if-2";
+  const rewritePrompt = (await prompts(candidate.id, 4)).prompts[0].messages[0].content;
+  assert.ok(rewritePrompt.includes(newAudit));
+  assert.ok(rewritePrompt.includes(feedback));
+  const missingNewAudit = await post("/api/step", { session: candidate.id, expectedStep: 4 });
+  assert.equal(missingNewAudit.status, 409);
+  assert.ok((await missingNewAudit.json()).error.includes(newAudit));
+  const newEvidence = path.join(candidate.workspace, newAudit);
+  await mkdir(newEvidence, { recursive: true });
+  await auditState({ ...candidate, evidence: newEvidence }, "verified_local", "passed", 0);
+  const secondPass = await advance(candidate.id, 4);
+  assert.equal(secondPass.next, human.id);
+  assert.ok(secondPass.message.includes(newAudit));
+  assert.equal(await readFile(path.join(candidate.evidence, "state.json"), "utf8"), originalEvidence);
+  const accepted = await respond(5, document.id);
+  assert.equal(accepted.status, 200);
+  await auditState({ ...candidate, evidence: newEvidence }, "verified_local", "passed", 0, { stale: true });
+  assert.equal((await post("/api/step", { session: candidate.id, expectedStep: 6 })).status, 409);
+  await auditState({ ...candidate, evidence: newEvidence }, "verified_local", "passed", 0);
+  const documented = await advance(candidate.id, 6);
+  assert.equal(documented.thread, candidate.thread);
+  assert.equal(documented.next, null);
+  assert.match((await prompts(candidate.id, 7)).prompts[0].messages[0].content, /Approved audit evidence.*rewrite-3\/if-2/s);
+  const lastTurn = (await readFile(log, "utf8")).trim().split("\n").map(JSON.parse).at(-1);
+  assert.equal(lastTurn.args[lastTurn.args.indexOf("--sandbox") + 1], "read-only");
+  assert.ok(lastTurn.args.includes("features.shell_tool=true"));
 
   const humanFlow = {
     ...flow,
