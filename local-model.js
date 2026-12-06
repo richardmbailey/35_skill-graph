@@ -11,6 +11,14 @@ export function skillOutcomeSchema(outcomes) {
   };
 }
 
+export function guardedRouteSchema(schema = stepSchema) {
+  return {
+    ...schema,
+    required: [...schema.required, "blocker"],
+    properties: { ...schema.properties, blocker: { type: "string" } },
+  };
+}
+
 export function stepJsonInstructions(schema = stepSchema) {
   return "Return exactly one JSON object matching this schema. Use an empty files array when no files change.\n" +
     JSON.stringify(schema);
@@ -81,7 +89,7 @@ export async function localReply(agent, prompt, signal, schema = stepSchema, cap
       },
     },
   };
-  await captureMessages(body.messages);
+  await captureMessages(body.messages, model);
   let response = await request("chat/completions", body);
   if (!response.ok) {
     const details = (await response.text()).slice(0, 1000);

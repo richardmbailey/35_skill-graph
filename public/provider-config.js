@@ -6,6 +6,8 @@ export const defaultProvider = {
 
 export const codexLocalProviders = { ollama: "Ollama", lmstudio: "LM Studio" };
 export const defaultCodexLocalProvider = "ollama";
+export const reasoningEfforts = ["minimal", "low", "medium", "high", "xhigh"];
+export const validModelId = (value) => typeof value === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,99}$/.test(value);
 
 export function isPromptMessage(node) {
   return node?.kind === "prompt-message";
@@ -80,10 +82,15 @@ export function sessionSkill(skill, defaults) {
     codexLocalProvider: choice.codexLocalProvider ?? defaultCodexLocalProvider,
     codexLocalModel: choice.codexLocalModel ?? "",
   };
-  if (skill.skillPath) return { ...skill, provider };
+  const codex = provider === "codex" ? {
+    model: skill.model || defaults.codexModel || undefined,
+    reasoningEffort: skill.reasoningEffort || defaults.reasoningEffort || undefined,
+  } : {};
+  if (skill.skillPath) return { ...skill, provider, ...codex };
   return {
     ...skill,
     provider,
+    ...codex,
     localAddress: choice.localAddress ?? defaultProvider.localAddress,
     localModel: choice.localModel ?? "",
   };

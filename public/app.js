@@ -1,4 +1,4 @@
-import { apiBase, codexLocalProviders, defaultCodexLocalProvider, defaultProvider, isCodexProvider, isControlBlock, isHumanReview, isIfBlock, isPromptMessage, reviewResponseLimit, reviewResponseModes, sessionSkill, skillProvider, usesSkillOutcome } from "./provider-config.js";
+import { apiBase, codexLocalProviders, defaultCodexLocalProvider, defaultProvider, isCodexProvider, isControlBlock, isHumanReview, isIfBlock, isPromptMessage, reasoningEfforts, reviewResponseLimit, reviewResponseModes, sessionSkill, skillProvider, usesSkillOutcome, validModelId } from "./provider-config.js";
 import { templates, plainType, art } from "./art.js";
 import { graph } from "./graph.js";
 import { fitCanvasAxis, fitCanvasView, maximumZoom, minimumZoom, nextZoom } from "./canvas-geometry.js";
@@ -85,6 +85,20 @@ function skill(type, x, y) {
     creativity: 60,
   };
 }
+const initialPromptTemplate = `Software to build
+[Describe the problem and who will use the software.]
+
+Required behaviour
+[Describe what it must do and how it should handle failures.]
+
+Constraints
+[List any platform, dependency, or other requirements.]
+
+Acceptance checks
+[Describe how to verify the result.]
+
+Delivery format
+[Specify the files or package to deliver.]`;
 function initial() {
   const skills = [
     skill(0, 0.5, 0.2),
@@ -95,7 +109,7 @@ function initial() {
   return {
     skills,
     entry: skills[0].id,
-    goal: "Build a small browser-based countdown timer with start, pause, and reset controls.",
+    goal: initialPromptTemplate,
     edges: [
       [0, 1, ""],
       [1, 2, ""],
@@ -146,12 +160,12 @@ const get = (id) => id === state.initialPrompt.id ? state.initialPrompt : state.
   draw = graph($("#wires"));
 const category = (a) => isIfBlock(a) ? roles[ifType][1] : isPromptMessage(a) ? roles[promptType][1] : isHumanReview(a) ? roles[reviewType][1] : a.skillPath ? "Installed Codex skill" : roles[a.type][1];
 const blockIcon = (a) => isIfBlock(a) ? ifIcon : isPromptMessage(a) ? promptIcon : isHumanReview(a) ? reviewIcon : '<canvas class="sprite"></canvas>';
-function log(tag, message, input, multiline = false) {
+function log(tag, message, input, multiline = false, time = new Date()) {
   const row = document.createElement("div");
   row.className = "entry";
   row.innerHTML =
     '<time class="entry-time">' +
-    new Date().toLocaleTimeString("en-GB") +
+    (time === null ? "—" : new Date(time).toLocaleTimeString("en-GB")) +
     '</time><span class="tag">' +
     escape(tag) +
     '</span><div class="entry-content"><span></span></div>';
@@ -168,13 +182,58 @@ function log(tag, message, input, multiline = false) {
     viewer?.refresh();
   };
 }
-function logStep(block, message, session, number) {
+function logStep(block, message, session, number, time) {
   const control = isControlBlock(block);
-  return log(block.name, message, control ? undefined : { session, number }, control);
+  return log(block.name, message, control ? undefined : { session, number }, control, time);
 }
 function logInitialPrompt(flow, session) {
   const input = flow.skills.some((skill) => !isControlBlock(skill) && isCodexProvider(skill.provider)) ? { session, number: 0 } : undefined;
   log("Initial prompt", flow.goal, input);
+}
+function logRunSettings(skills, preflight) {
+  const runtimes = new Set();
+  for (const skill of skills.filter((block) => !isControlBlock(block))) {
+    if (skill.provider === "codex")
+      runtimes.add(`Codex · ${skill.model || "CLI default model"} · ${skill.reasoningEffort || "CLI default"} reasoning`);
+    else if (skill.provider === "codex-local")
+      runtimes.add(`Codex + ${codexLocalProviders[skill.codexLocalProvider]} · ${skill.codexLocalModel}`);
+    else runtimes.add(`Local model · ${skill.localModel || "server default model"}`);
+  }
+  if (runtimes.size) log("Runtime", [...runtimes].join("\n"), undefined, true);
+  if (preflight) log("Browser preflight", preflight.message);
+}
+function logStepResult(step, nodes) {
+  const time = step.time ?? null;
+  if (step.files.length) log("Files", step.files.join(", "), undefined, false, time);
+  if (step.isolatedTest) {
+    const { status, message, output } = step.isolatedTest;
+    log("Isolated tests", [status.replaceAll("_", " ") + " · " + message, output].filter(Boolean).join("\n\n"), undefined, true, time);
+  }
+  if (step.next) log("Route", step.name + " → " + nodes.get(step.next)?.name, undefined, false, time);
+  if (step.pauseReason && step.next) log("Run paused", step.pauseReason, undefined, false, time);
+}
+function restoreRunLog({ flow, history, preflight, failures = [] }, session) {
+  $("#logs").replaceChildren();
+  logRunSettings(flow.skills, preflight);
+  logInitialPrompt(flow, session);
+  const nodes = new Map(flow.skills.map((block) => [block.id, block]));
+  const byStep = new Map();
+  for (const failure of failures) {
+    if (!byStep.has(failure.number)) byStep.set(failure.number, []);
+    byStep.get(failure.number).push(failure);
+  }
+  for (const step of history) {
+    for (const failure of byStep.get(step.number) ?? [])
+      log("Step failed", failure.error, undefined, false, failure.time);
+    logStep(nodes.get(step.skill), step.message, session, step.number, step.time ?? null);
+    logStepResult(step, nodes);
+  }
+  const pending = nodes.get(history.length ? history.at(-1).next : flow.entry);
+  if (pending) {
+    for (const failure of byStep.get(history.length + 1) ?? [])
+      log("Step failed", failure.error, isControlBlock(pending) ? undefined : { session, number: history.length + 1 }, false, failure.time);
+  }
+  return pending;
 }
 const status = (t) => ($("#status").textContent = t);
 function paths() {
@@ -683,13 +742,36 @@ $("#openOptions").onclick = () => {
     false,
   );
   $("#optionsForm .apply").disabled = !!run;
+  const model = $("#defaultCodexModel");
+  const effort = $("#defaultReasoningEffort");
+  const repeat = $("#pauseOnRepeat");
+  const browser = $("#browserPreflight");
+  model.value = state.providerDefaults.codexModel ?? "";
+  model.setCustomValidity("");
+  model.oninput = () => model.setCustomValidity("");
+  effort.replaceChildren(new Option("CLI default", ""), ...reasoningEfforts.map((value) => new Option(value, value)));
+  effort.value = state.providerDefaults.reasoningEffort ?? "";
+  repeat.checked = state.runOptions?.pauseOnRepeat ?? false;
+  browser.checked = state.runOptions?.browserPreflight ?? false;
+  for (const input of [model, effort, repeat, browser]) input.disabled = !!run;
   $("#optionsForm").onsubmit = (e) => {
     e.preventDefault();
     if (run) return;
     const settings = read();
     if (!settings) return;
     const { providerMode, ...defaults } = settings;
+    const codexModel = model.value.trim();
+    if (codexModel && !validModelId(codexModel)) {
+      model.setCustomValidity("Enter a valid Codex model ID.");
+      model.reportValidity();
+      return;
+    }
+    if (codexModel) defaults.codexModel = codexModel;
+    if (effort.value) defaults.reasoningEffort = effort.value;
     state.providerDefaults = defaults;
+    state.runOptions = repeat.checked || browser.checked
+      ? { pauseOnRepeat: repeat.checked, browserPreflight: browser.checked }
+      : undefined;
     save();
     dialog.close();
     inspector();
@@ -735,7 +817,7 @@ function inspector() {
     return;
   }
   if (a === state.initialPrompt) {
-    ins.innerHTML = '<div class="form initial-form"><label for="initialText">Initial prompt</label><textarea id="initialText" rows="8"></textarea><p class="note" id="firstSkill"></p></div>';
+    ins.innerHTML = '<div class="form initial-form"><label for="initialText">Initial prompt</label><textarea id="initialText" rows="8" placeholder="Describe the software, required behaviour, acceptance checks, and delivery format."></textarea><p class="note" id="firstSkill"></p></div>';
     $("#initialText").value = state.goal;
     $("#initialText").disabled = !!run;
     $("#initialText").oninput = (event) => {
@@ -875,7 +957,7 @@ function inspector() {
     form.innerHTML =
       '<label for="name">Skill name</label><input type="text" id="name" required maxlength="100">' + definition + '<label for="prompt">Step directions (optional)</label><textarea id="prompt"></textarea><div id="skillProvider"></div><div id="codexModelField"><label for="model">Codex model</label><input type="text" id="model" maxlength="100" placeholder="Local Codex default" title="Enter a model ID supported by your Codex CLI, or leave blank for its configured default."></div><div id="creativityField" hidden><label for="creativity">Creativity <span class="val">' +
       a.creativity +
-      '%</span></label><input type="range" min="0" max="100" id="creativity"><div class="range-ends"><span>Precise</span><span>Imaginative</span></div></div><button class="apply">✓ &nbsp; Save changes</button>';
+      '%</span></label><input type="range" min="0" max="100" id="creativity"><div class="range-ends"><span>Precise</span><span>Imaginative</span></div></div><label><input type="checkbox" id="isolatedTests"> Run isolated tests after this skill</label><button class="apply">✓ &nbsp; Save changes</button>';
     for (const key of ["name", "system", "prompt", "creativity", "model"]) {
       const el = form.querySelector("#" + key);
       if (!el) continue;
@@ -883,6 +965,9 @@ function inspector() {
       el.disabled = !!run;
     }
     if (a.skillPath) $("#skillSource").textContent = a.skillPath;
+    const isolatedTests = $("#isolatedTests");
+    isolatedTests.checked = a.isolatedTests ?? false;
+    isolatedTests.disabled = !!run;
     const readProvider = providerControls(
       $("#skillProvider"),
       a,
@@ -914,6 +999,8 @@ function inspector() {
       a.prompt = $("#prompt").value;
       a.creativity = +$("#creativity").value;
       a.model = $("#model").value.trim();
+      if (isolatedTests.checked) a.isolatedTests = true;
+      else delete a.isolatedTests;
       save();
       render();
       inspector();
@@ -1050,11 +1137,18 @@ function graphDefinition() {
     edges: state.edges,
     entry: state.entry,
     max: state.max,
+    ...(state.runOptions && { runOptions: state.runOptions }),
   };
 }
 function workflowDefinition() {
+  const graph = graphDefinition();
   return {
-    ...graphDefinition(),
+    ...graph,
+    skills: graph.skills.map((skill, index) => ({
+      ...skill,
+      model: state.skills[index].model,
+      reasoningEffort: state.skills[index].reasoningEffort,
+    })),
     initialPrompt: { x: state.initialPrompt.x, y: state.initialPrompt.y },
     providerDefaults: state.providerDefaults,
   };
@@ -1118,7 +1212,7 @@ function replaceCanvas(flow, workflow) {
     ...flow,
     initialPrompt: { ...initialPromptNode, ...flow.initialPrompt },
     providerDefaults: { ...defaultProvider, ...flow.providerDefaults },
-    goal: "",
+    goal: workflow.id ? "" : initialPromptTemplate,
     workflow,
   };
   workflow.saved = workflowFingerprint(workflow.name, workflowDefinition());
@@ -1137,8 +1231,12 @@ function replaceCanvas(flow, workflow) {
   fitWorkflow(true);
   inspector();
 }
+function hasInitialBrief() {
+  const brief = state.goal.trim();
+  return brief !== "" && brief !== initialPromptTemplate;
+}
 function canReplaceDraft() {
-  return (!workflowChanged() && !state.goal.trim()) || window.confirm("Discard the unsaved changes and initial prompt on the current canvas?");
+  return (!workflowChanged() && !hasInitialBrief()) || window.confirm("Discard the unsaved changes and initial prompt on the current canvas?");
 }
 async function openWorkflow(id) {
   if (run || workflowBusy || !canReplaceDraft()) return;
@@ -1237,7 +1335,7 @@ function forgetReviewDraft(key) {
     localStorage.removeItem(key);
   } catch {}
 }
-function requestHumanReview({ name, prompt, source, options, responseMode }, signal, draftKey) {
+function requestHumanReview({ name, prompt, source, options, responseMode, auditSummary }, signal, draftKey) {
   signal.throwIfAborted();
   const dialog = $("#reviewDialog"), form = $("#reviewForm");
   const option = $("#reviewOption"), response = $("#reviewResponse");
@@ -1249,6 +1347,11 @@ function requestHumanReview({ name, prompt, source, options, responseMode }, sig
   $("#reviewIncoming").textContent = (source.outcome ? `Outcome · ${source.outcome}\n\n` : "") + source.message;
   $("#reviewFiles").hidden = !source.files?.length;
   $("#reviewFiles").textContent = source.files?.length ? "Files · " + source.files.join(", ") : "";
+  $("#reviewAuditSummary").hidden = !auditSummary;
+  $("#reviewAuditSource").textContent = auditSummary?.name ?? "";
+  $("#reviewAuditIncoming").textContent = auditSummary?.message ?? "";
+  $("#reviewAuditFiles").hidden = !auditSummary?.files.length;
+  $("#reviewAuditFiles").textContent = auditSummary?.files.length ? "Files · " + auditSummary.files.join(", ") : "";
 
   const choose = options.length > 1;
   $("#reviewOptionField").hidden = !choose;
@@ -1323,9 +1426,9 @@ $("#play").onclick = async () => {
     status("Add a first block to run");
     return;
   }
-  if (!resumeId && !state.goal.trim()) {
+  if (!resumeId && !hasInitialBrief()) {
     $("#editGoal").click();
-    status("Enter an initial prompt to run");
+    status("Complete the initial prompt to run");
     return;
   }
   run = new AbortController();
@@ -1336,21 +1439,24 @@ $("#play").onclick = async () => {
   total = 0;
   $("#msgCount").textContent = "0 steps";
   inspector();
-  let updateStep, session, canPause;
+  let updateStep, session;
   try {
     let next;
     if (resumeId) {
       const response = await fetch("/api/sessions/" + encodeURIComponent(resumeId), { signal });
-      const { flow, history, error } = await response.json();
+      const savedRun = await response.json();
+      const { flow, history, error } = savedRun;
       if (!response.ok) throw Error(error);
       for (const step of history) {
         if (step.humanReview) forgetReviewDraft(reviewDraftKey(resumeId, step.number));
       }
       const last = history.at(-1);
       next = last ? last.next : flow.entry;
-      if (!next) throw Error("This workflow is already complete.");
       for (const field of ["skills", "edges", "entry", "goal", "max"])
         state[field] = flow[field];
+      state.initialPrompt = { ...initialPromptNode, ...flow.initialPrompt };
+      state.providerDefaults = { ...defaultProvider, ...flow.providerDefaults };
+      state.runOptions = flow.runOptions;
       state.workflow = { id: null, revision: 0, name: "", saved: null };
       $("#workflowName").value = "";
       selected = state.initialPrompt.id;
@@ -1361,19 +1467,26 @@ $("#play").onclick = async () => {
       render();
       fitWorkflow(true);
       inspector();
-      $("#logs").replaceChildren();
-      logInitialPrompt(flow, session.id);
-      for (const step of history) logStep(get(step.skill), step.message, session.id, step.number);
+      restoreRunLog(savedRun, session.id);
+      if (!next) {
+        clearResume();
+        status("Workflow complete");
+        log("Run", "This workflow is already complete.");
+        return;
+      }
       log("Run", "Resuming the saved workflow.");
     } else {
-      const flow = { ...graphDefinition(), goal: state.goal };
+      const flow = { ...workflowDefinition(), ...graphDefinition(), goal: state.goal };
+      if (flow.runOptions?.browserPreflight) status("Checking Chrome launch");
       session = await send("/api/sessions", flow, signal);
+      rememberResume(session.id);
       next = state.entry;
+      logRunSettings(session.runtimes ?? flow.skills, session.preflight);
       logInitialPrompt(flow, session.id);
     }
+    const nodes = new Map(state.skills.map((block) => [block.id, block]));
     while (next) {
       const skill = get(next);
-      canPause = isIfBlock(skill) || isHumanReview(skill);
       bubble(skill, "Working…");
       status("Running " + skill.name);
       updateStep = logStep(skill, "Working…", session.id, total + 1);
@@ -1395,22 +1508,24 @@ $("#play").onclick = async () => {
       $("#msgCount").textContent = total + (total === 1 ? " step" : " steps");
       updateStep(step.message);
       updateStep = null;
-      if (step.files.length) log("Files", step.files.join(", "));
       current = step.next ? [next, step.next] : null;
       paths();
       bubble(skill, step.message.slice(0, 90));
-      if (step.next) log("Route", skill.name + " → " + get(step.next).name);
+      logStepResult(step, nodes);
       next = step.next;
       if (!next) {
         const end = step.stopReason ?? (step.limited ? "Step limit reached" : "Workflow complete");
         status(end);
         log("Run", end);
         clearResume();
+      } else if (step.pauseReason) {
+        status("Run paused · repeated blocker");
+        return;
       } else await new Promise((r) => setTimeout(r, 500));
       signal.throwIfAborted();
     }
   } catch (error) {
-    if (canPause && session && !signal.aborted) rememberResume(session.id);
+    if (session) rememberResume(session.id);
     updateStep?.(signal.aborted ? "Stopped" : "Step did not complete.");
     status(signal.aborted ? "Run stopped" : "Run paused · check log");
     log("Run", signal.aborted ? "Stopped" : error.message);
@@ -1471,21 +1586,21 @@ $("#archive").onclick = async () => {
         try {
           const response = await fetch("/api/sessions/" + encodeURIComponent(id));
           if (!response.ok) throw Error("Could not open the saved log.");
-          const { flow, history } = await response.json();
+          const savedRun = await response.json();
+          const { flow, history } = savedRun;
           if (run || !dialog.open) return;
-          $("#logs").replaceChildren();
           $("#msgCount").textContent = history.length + (history.length === 1 ? " step" : " steps");
-          logInitialPrompt(flow, id);
-          for (const step of history) logStep(flow.skills.find((skill) => skill.id === step.skill), step.message, id, step.number);
-          const pending = flow.skills.find((skill) => skill.id === (history.length ? history.at(-1).next : flow.entry));
-          if (isHumanReview(pending)) {
+          const pending = restoreRunLog(savedRun, id);
+          if (pending) {
             rememberResume(id);
             $("#play").textContent = "▶ Resume workflow";
-            status("Waiting for human review");
-            log(pending.name, "Waiting for your decision. Select Resume workflow to continue.");
-          } else if (history.length < flow.max && pending)
-            log("Unfinished step", "This run has no result for its next step.",
+            status(isHumanReview(pending) ? "Waiting for human review" : "Run paused");
+            log(pending.name, "Select Resume workflow to continue.",
               isControlBlock(pending) ? undefined : { session: id, number: history.length + 1 });
+          } else {
+            clearResume();
+            status("Viewing a completed workflow");
+          }
           dialog.close();
         } catch (error) {
           status(error.message);

@@ -23,7 +23,9 @@ Open http://127.0.0.1:3001. For the Codex provider, install the Codex CLI and ru
 
 Expand **View prompt** on a log entry to see the messages Skill-graph sent, including step directions, previous results and files included as context. For installed skills, the log shows the skill message from Codex when available, or the skill file as it was read before the turn. Failed attempts are retained. **Archives → View log** reopens a recorded run, and ZIP downloads include the captured prompts. Drag the divider above the log to give it more room. With the divider focused, use the up and down arrow keys. The canvas zooms to fit when its space becomes small, and you can adjust it with the zoom buttons.
 
-Use **Workflows** in the left sidebar. **New** starts a blank draft. Enter a name and choose **Save** to store the graph, or choose **Save as** to save an independent copy. Select an entry to open it, or choose **Reload** to return to the latest saved revision. Skill-graph asks before replacing unsaved work. Saved workflows live in the local `workflows/` directory, link to the same installed skills, and open with an empty **Initial prompt**.
+**Resume workflow** continues an unfinished run from its saved step, including after a skill error. The restored log includes routes, files and recorded failures. In **App options**, you can pause a workflow when a skill chooses the same rework route for the same blocker on consecutive visits. A human response between visits starts a new comparison.
+
+Use **Workflows** in the left sidebar. **New** starts a draft with an editable software brief in the **Initial prompt**. Enter a name and choose **Save** to store the graph, or choose **Save as** to save an independent copy. Select an entry to open it, or choose **Reload** to return to the latest saved revision. Skill-graph asks before replacing unsaved work. Saved workflows live in the local `workflows/` directory, link to the same installed skills, and open with an empty **Initial prompt**.
 
 The starter flow plans, builds, reviews, and delivers. Review can route back to Build with feedback. Installed skills can run scripts and work on files in a shared workspace created for the run. Archives include the files each step returns as structured output. The live workspace stays under `sessions/<run-id>/workspace/`.
 
@@ -35,13 +37,27 @@ For a repair loop, connect **Fail** to a repair step and connect that step back 
 
 For other decisions, set **Outcome source** to **Skill outcome** and connect at least two destinations. Give each outgoing route a unique label in **Routes**, such as `approved`, `needs_changes`, or `blocked`. The preceding skill receives those choices and returns a structured `outcome` alongside its explanation. You can put a **Prompt message** between that skill and If. If matches the label exactly and logs the source, outcome, reason, and destination. A missing or unmatched outcome pauses the run.
 
-Add **Human review** when you want the workflow to wait for you. The dialog shows the previous step’s result, the files it returned, and any question you set in the inspector. Connect multiple destinations to offer choices and name them in **Routes**. A single connection continues to that destination after review. Set **Written response** to **Optional**, **Required**, or **Off**. Use the dialog’s action button to submit your review. The execution log records your decision and response, and the next skill receives them in the same session. **Review later** leaves the run paused. The same browser restores your draft choice and response when you resume the run, including after a refresh. Use **Resume workflow** or reopen the pending run from **Archives**.
+Add **Human review** when you want the workflow to wait for you. The dialog shows the previous step’s result, the files it returned, and any question you set in the inspector. After a test audit If, it also shows the preceding skill’s result, which can document checks outside the audit and any outstanding evidence. Connect multiple destinations to offer choices and name them in **Routes**. A single connection continues to that destination after review. Set **Written response** to **Optional**, **Required**, or **Off**. Use the dialog’s action button to submit your review. The execution log records your decision and response, and the next skill receives them in the same session. **Review later** leaves the run paused. The same browser restores your draft choice and response when you resume the run, including after a refresh. Use **Resume workflow** or reopen the pending run from **Archives**.
 
 ## Providers and session continuity
 
 The **Initial prompt** opens a Codex session. Each Codex skill is applied as a new turn in that same session, following the graph. Codex steps rely on the shared conversation for earlier results. Installed skills can read archived outputs on disk as needed. A transition from a local model back to Codex includes a one-time handoff for work that occurred outside the Codex session. Separate runs start separate sessions. App-specific instructions and connector permissions follow the CLI environment.
 
 **App options** selects a default provider for bundled and custom instruction nodes. Those nodes can also choose a Codex model or an OpenAI-compatible local endpoint. Local model steps receive the initial prompt, stored run history, and files. The backend uses the supplied model ID or the first model listed by the server. A local-only workflow needs no Codex sign-in.
+
+Set the default Codex model and reasoning effort in **App options**. Skill-graph records the settings with the run. You can also opt in to a Chrome launch check before the first step. That check runs in a Codex workspace sandbox and reports the result before planning begins. Set `SKILL_GRAPH_CHROME_BIN` if your installed Chrome or Chromium is in a different location.
+
+### Isolated live tests
+
+Build the runner image on a local Docker engine and start Skill-graph from the same terminal. For a separate engine such as Colima, add `--context` to the Docker commands and set `SKILL_GRAPH_DOCKER_SOCKET` to its local Unix socket before starting Skill-graph.
+
+```sh
+docker build -t skill-graph-isolated-tests:1 ./isolated-test-runtime
+export SKILL_GRAPH_ISOLATED_TEST_IMAGE="$(docker image inspect --format '{{.Id}}' skill-graph-isolated-tests:1)"
+npm start
+```
+
+Enable **Run isolated tests after this skill** in that skill’s Configure view. The skill returns `.skill-graph-test.json` with `entry` and `files`, plus the full contents of the listed files. Include the JavaScript test entry in `files`. The runner copies those files into a fresh container and calls `node --test` on the entry. Playwright and Chromium are available. The container has a private loopback interface, no external network, and no host mounts. Each run records the exit code, output and tested file digests in the execution log and archive. With no manifest, the log records that the skill requested no isolated tests.
 
 Choose **Codex + local model** under **App options** to use Ollama or LM Studio with the Codex session and standalone installed skills. Enter an already-installed model ID. Local Codex launches disable app and plugin discovery to reduce startup context. Ollama steps that use tools receive the JSON format in their prompt so the model can emit tool calls. Skill-graph parses and checks their replies before saving results. Each workflow uses one Codex runtime for its Codex steps. The separate **Local model** option continues to send requests directly to a Chat Completions endpoint.
 

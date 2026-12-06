@@ -12,7 +12,7 @@ import { sessionSkill } from "../public/provider-config.js";
 
 const project = fileURLToPath(new URL("../", import.meta.url));
 
-test("installed skills run after the initial prompt in the same Codex session", { timeout: 25000 }, async (t) => {
+test("installed skills run after the initial prompt in the same Codex session", { timeout: 45000 }, async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), "skill-arcade-test-"));
   const cli = path.join(dir, "fake-codex.cjs");
   const log = path.join(dir, "turns.jsonl");
@@ -29,7 +29,7 @@ test("installed skills run after the initial prompt in the same Codex session", 
     await rm(dir, { recursive: true, force: true });
   });
   await Promise.all([
-    ...["server.js", "skill-catalog.js", "prompt-records.js", "sessions.js", "workflows.js", "local-model.js", "audit-outcome.js", "package.json", "step-schema.json", "public", "skills"].map(
+    ...["server.js", "skill-catalog.js", "prompt-records.js", "sessions.js", "workflows.js", "local-model.js", "audit-outcome.js", "browser-preflight.js", "isolated-tests.js", "package.json", "step-schema.json", "public", "skills"].map(
       (name) => cp(path.join(project, name), path.join(dir, name), { recursive: true }),
     ),
     symlink(path.join(project, "node_modules"), path.join(dir, "node_modules")),
@@ -50,10 +50,15 @@ const fs = require('node:fs');
 const readline = require('node:readline');
 const args = process.argv.slice(2);
 const thread = 'b6eb32c2-79aa-4053-b614-91bd168170f3';
-if (args[0] === 'app-server') {
+if (args[0] === 'sandbox') {
+  if (!args.includes('sandbox_workspace_write.network_access=false') || !args.includes('--headless')) process.exit(2);
+  fs.appendFileSync(process.env.ARCADE_TEST_LOG, JSON.stringify({preflight:true, args}) + '\\n');
+  console.log('<html><body><p>skill-graph-browser-ready</p></body></html>');
+} else if (args[0] === 'app-server') {
   readline.createInterface({input: process.stdin}).on('line', line => {
     const {id, method, params} = JSON.parse(line);
     if (method === 'initialize') console.log(JSON.stringify({id, result: {}}));
+    if (method === 'config/read') console.log(JSON.stringify({id, result: {config: {model: 'test-default', model_reasoning_effort: 'medium'}}}));
     if (method === 'thread/read') console.log(JSON.stringify({id, result: {thread: {path: process.env.ARCADE_TEST_TRANSCRIPT}}}));
     if (method === 'skills/list') console.log(JSON.stringify({id, result: {data: [{
       cwd: params.cwds[0], skills: [
@@ -75,7 +80,18 @@ if (args[0] === 'app-server') {
     user('<skill>\\n<name>rb-example</name>\\n<path>' + process.env.ARCADE_TEST_SKILL + '</path>\\nExpanded by Codex.\\n</skill>');
   }
   console.log(JSON.stringify({type: 'thread.started', thread_id: thread}));
+  if (prompt.includes('Simulate one policy rejection') && !fs.existsSync('.policy-attempt')) {
+    fs.writeFileSync('.policy-attempt', '');
+    console.log(JSON.stringify({type: 'turn.failed', error: {message: 'Invalid prompt: your prompt was flagged as potentially violating our usage policy.'}}));
+    process.exit(1);
+  }
   const output = args[args.indexOf('--output-last-message') + 1];
+  if (prompt.includes('Simulate a repeated test blocker')) {
+    const schema = JSON.parse(fs.readFileSync(args[args.indexOf('--output-schema') + 1], 'utf8'));
+    if (!schema.required.includes('blocker')) process.exit(2);
+    fs.writeFileSync(output, JSON.stringify({message: 'A required check is failing.', files: [], nextSkill: 'repair', blocker: 'required_check_failed'}));
+    process.exit();
+  }
   const outcome = prompt.match(/Step directions: Simulate outcome ([a-z_]+)/)?.[1];
   if (outcome && outcome !== 'omit') {
     const schema = JSON.parse(fs.readFileSync(args[args.indexOf('--output-schema') + 1], 'utf8'));
@@ -96,6 +112,7 @@ if (args[0] === 'app-server') {
       PORT: "0",
       CODEX_BIN: cli,
       SKILL_GRAPH_AUDIT_SCRIPT: audit,
+      SKILL_GRAPH_CHROME_BIN: process.execPath,
       ARCADE_TEST_SKILL: installed,
       ARCADE_TEST_DISABLED: disabled,
       ARCADE_TEST_LOG: log,
@@ -181,7 +198,8 @@ if (args[0] === 'app-server') {
   assert.equal((await post("/api/sessions", reopened.flow)).status, 400);
   const created = await post("/api/sessions", { ...reopened.flow, goal: flow.goal });
   assert.equal(created.status, 201);
-  const { id } = await created.json();
+  const { id, runtimes } = await created.json();
+  assert.deepEqual(runtimes[0], { provider: "codex", model: "test-default", reasoningEffort: "medium" });
   const first = await post("/api/step", { session: id, expectedStep: 0 }).then((r) => r.json());
   const checkpoint = await fetch(base + "/api/sessions/" + id).then((r) => r.json());
   assert.equal(checkpoint.flow.max, 1000);
@@ -556,6 +574,22 @@ if (args[0] === 'app-server') {
   assert.equal((await advance(localOutcome.id, 1)).next, report.id);
 
   const human = { id: "human", kind: "human-review", name: "Human review", prompt: "Ready for testing?", responseMode: "optional" };
+  const auditedHuman = await startBranch({
+    ...branchFlow,
+    skills: [linked, branch, human, repair],
+    edges: [[linked.id, branch.id, ""], [branch.id, human.id, "pass"], [branch.id, repair.id, "fail"]],
+  });
+  await auditState(auditedHuman, "verified_local", "passed", 0);
+  const auditDecision = await advance(auditedHuman.id, 1);
+  const waitingAfterAudit = (await advance(auditedHuman.id, 2)).awaitingReview;
+  assert.equal(waitingAfterAudit.source.message, auditDecision.message);
+  assert.deepEqual(waitingAfterAudit.auditSummary, {
+    name: linked.name,
+    message: "Earlier Codex result",
+    files: ["handoff.txt"],
+  });
+  assert.deepEqual((await advance(auditedHuman.id, 2)).awaitingReview, waitingAfterAudit);
+
   const humanFlow = {
     ...flow,
     skills: [linked, human, plain, repair],
@@ -616,4 +650,63 @@ if (args[0] === 'app-server') {
     assert.equal(approvedInput.status, 200);
     assert.equal((await approvedInput.json()).next, plain.id);
   }
+
+  const guardedFlow = {
+    ...flow,
+    providerDefaults: { codexModel: "gpt-6.2-sol", reasoningEffort: "high" },
+    runOptions: { browserPreflight: true, pauseOnRepeat: true },
+    skills: [linked, { ...plain, prompt: "Simulate a repeated test blocker" }, repair],
+    edges: [[linked.id, plain.id, ""], [plain.id, repair.id, "Retry the check"], [plain.id, linked.id, "Approve"], [repair.id, plain.id, ""]],
+  };
+  const guardedDefinition = await post("/api/workflows", { name: "Guarded", flow: guardedFlow });
+  assert.equal(guardedDefinition.status, 201);
+  const savedGuard = await fetch(base + "/api/workflows/" + (await guardedDefinition.json()).id).then((r) => r.json());
+  assert.deepEqual(savedGuard.flow.runOptions, guardedFlow.runOptions);
+  assert.deepEqual(savedGuard.flow.providerDefaults, guardedFlow.providerDefaults);
+  const guardedRun = await post("/api/sessions", guardedFlow).then((r) => r.json());
+  assert.equal(guardedRun.preflight.status, "passed");
+  const beforeGuard = (await readFile(log, "utf8")).trim().split("\n").map(JSON.parse);
+  assert.equal(beforeGuard.at(-1).preflight, true);
+  await advance(guardedRun.id, 0);
+  const guardPrompt = (await prompts(guardedRun.id, 1)).prompts[0];
+  assert.equal(guardPrompt.model, "gpt-6.2-sol");
+  assert.equal(guardPrompt.reasoningEffort, "high");
+  assert.match(guardPrompt.messages[0].content, /Browser launch preflight: Chrome loaded/);
+  const guardedTurns = (await readFile(log, "utf8")).trim().split("\n").slice(beforeGuard.length).map(JSON.parse);
+  for (const turn of guardedTurns) {
+    assert.equal(turn.args[turn.args.indexOf("-m") + 1], "gpt-6.2-sol");
+    assert.ok(turn.args.includes('model_reasoning_effort="high"'));
+  }
+  const firstBlocker = await advance(guardedRun.id, 1);
+  assert.equal(firstBlocker.blocker, "required_check_failed");
+  assert.equal(firstBlocker.pauseReason, undefined);
+  await advance(guardedRun.id, 2);
+  const repeated = await advance(guardedRun.id, 3);
+  assert.match(repeated.pauseReason, /Repeated blocker “required_check_failed”/);
+  assert.equal(repeated.next, repair.id);
+  const reopenedGuard = await fetch(base + "/api/sessions/" + guardedRun.id).then((r) => r.json());
+  assert.deepEqual(reopenedGuard.preflight, guardedRun.preflight);
+  assert.deepEqual(reopenedGuard.history.at(-1), repeated);
+  assert.match((await prompts(guardedRun.id, 4)).prompts[0].messages[0].content, /preceding visit.*“required_check_failed”/);
+  assert.equal((await advance(guardedRun.id, 4)).skill, repair.id);
+
+  const failureFlow = {
+    ...flow,
+    skills: [linked, { ...plain, prompt: "Simulate one policy rejection" }],
+    edges: [[linked.id, plain.id, ""]],
+  };
+  const { id: failureRun } = await post("/api/sessions", failureFlow).then((r) => r.json());
+  const beforeFailure = await advance(failureRun, 0);
+  const policyRejection = await post("/api/step", { session: failureRun, expectedStep: 1 });
+  assert.equal(policyRejection.status, 500);
+  assert.equal((await policyRejection.json()).category, "policy");
+  const failedArchive = await fetch(base + "/api/sessions/" + failureRun).then((r) => r.json());
+  assert.equal(failedArchive.history.length, 1);
+  assert.equal(failedArchive.history[0].next, plain.id);
+  assert.equal(failedArchive.failures.length, 1);
+  assert.equal(failedArchive.failures[0].number, 2);
+  assert.equal(failedArchive.failures[0].category, "policy");
+  const recovered = await advance(failureRun, 1);
+  assert.equal(recovered.thread, beforeFailure.thread);
+  assert.equal(recovered.next, null);
 });

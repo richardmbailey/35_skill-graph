@@ -786,8 +786,8 @@ button:disabled {
 #reviewDialog { width:min(650px,92vw); max-height:85dvh; }
 #reviewForm { padding:0 16px 16px; }
 #reviewQuestion { white-space:pre-wrap; overflow-wrap:anywhere; }
-#reviewIncoming { max-height:30dvh; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; background:#fffaf2; border:1px solid #c2af9c; border-radius:5px; padding:10px; }
-#reviewFiles { overflow-wrap:anywhere; }
+.review-result { max-height:30dvh; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; background:#fffaf2; border:1px solid #c2af9c; border-radius:5px; padding:10px; }
+#reviewFiles, #reviewAuditFiles { overflow-wrap:anywhere; }
 .review-actions { display:flex; justify-content:flex-end; gap:10px; flex-wrap:wrap; margin-top:16px; }
 .review-actions .apply { width:auto; margin:0; }
 #archives p, #savedSessions { margin:14px; }

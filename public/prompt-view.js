@@ -33,7 +33,8 @@ export function promptDetails({ session, number }) {
         if (label.textContent) body.append(label);
         const provider = prompt.provider === "codex-local"
           ? `Codex via ${codexLocalProviders[prompt.codexLocalProvider]} (${prompt.codexLocalModel})`
-          : prompt.provider === "codex" ? "Codex" : "the local model";
+          : prompt.provider === "codex" ? ["Codex", prompt.model, prompt.reasoningEffort && prompt.reasoningEffort + " reasoning"].filter(Boolean).join(" · ")
+            : prompt.model ?? "the local model";
         for (const { role, content } of prompt.messages) section(`${role === "system" ? "System" : "User"} message sent to ${provider}`, content);
         for (const text of prompt.invokedSkills ?? []) section("Invoked skill text recorded by Codex", text);
         if (prompt.skillFile) section("Skill file at invocation · " + prompt.skillFile.path, prompt.skillFile.content);

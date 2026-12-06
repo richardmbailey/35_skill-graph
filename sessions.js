@@ -1,4 +1,5 @@
 import {
+  appendFile,
   mkdir,
   mkdtemp,
   readFile,
@@ -80,6 +81,26 @@ export async function readRun(dir) {
   );
   return { flow, history };
 }
+
+export async function readRunDiagnostics(dir) {
+  const readOptional = (name) => readFile(path.join(dir, name), "utf8").catch((error) => {
+    if (error.code === "ENOENT") return "";
+    throw error;
+  });
+  const [preflight, failures] = await Promise.all([
+    readOptional("preflight.json"),
+    readOptional("failures.jsonl"),
+  ]);
+  return {
+    ...(preflight && { preflight: JSON.parse(preflight) }),
+    ...(failures && { failures: failures.trim().split("\n").map(JSON.parse) }),
+  };
+}
+
+export function recordRunFailure(dir, number, error, category) {
+  return appendFile(path.join(dir, "failures.jsonl"),
+    JSON.stringify({ number, time: new Date().toISOString(), error, category }) + "\n");
+}
 export async function saveStep(dir, record, reply) {
   const name = "step-" + String(record.number).padStart(5, "0");
   const staging = await mkdtemp(path.join(dir, ".pending-"));
@@ -120,13 +141,20 @@ export async function saveStep(dir, record, reply) {
 export async function downloadSession(id, res) {
   const dir = await sessionDirectory(id);
   const { flow, history } = await readRun(dir);
+  const { preflight, failures } = await readRunDiagnostics(dir);
   const zip = new yazl.ZipFile();
   const latest = new Map();
   const trace = ["# Skill-graph run", flow.goal];
   zip.addFile(path.join(dir, "workflow.json"), id + "/workflow.json");
+  if (preflight) zip.addFile(path.join(dir, "preflight.json"), id + "/preflight.json");
+  if (failures) zip.addFile(path.join(dir, "failures.jsonl"), id + "/failures.jsonl");
   for (const step of history) {
     const folder = "step-" + String(step.number).padStart(5, "0");
     trace.push("## " + step.number + ". " + step.name + "\n\n" + step.message);
+    if (step.isolatedTest) {
+      const { status, message, output } = step.isolatedTest;
+      trace.push([`Isolated tests · ${status} · ${message}`, output].filter(Boolean).join("\n\n"));
+    }
     zip.addFile(
       path.join(dir, folder, "step.json"),
       id + "/" + folder + "/step.json",

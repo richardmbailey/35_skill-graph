@@ -4,10 +4,12 @@ import { fileURLToPath } from "node:url";
 import { readFile, readdir, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
-import { localReply, parseLocalReply, skillOutcomeSchema, stepJsonInstructions } from "./local-model.js";
-import { installedSkills, localCodexFlags } from "./skill-catalog.js";
+import { guardedRouteSchema, localReply, parseLocalReply, skillOutcomeSchema, stepJsonInstructions } from "./local-model.js";
+import { checkBrowser, workspaceSandboxConfig } from "./browser-preflight.js";
+import { isolatedManifest, runIsolatedTests } from "./isolated-tests.js";
+import { codexRequest, installedSkills, localCodexFlags } from "./skill-catalog.js";
 import { codexSkillMessages, readPrompts, writePrompt } from "./prompt-records.js";
-import { apiBase, codexLocalProviders, isCodexProvider, isControlBlock, isHumanReview, isIfBlock, isPromptMessage, reviewResponseLimit, reviewResponseModes, usesSkillOutcome, validOutcomeLabel } from "./public/provider-config.js";
+import { apiBase, codexLocalProviders, isCodexProvider, isControlBlock, isHumanReview, isIfBlock, isPromptMessage, reasoningEfforts, reviewResponseLimit, reviewResponseModes, usesSkillOutcome, validModelId, validOutcomeLabel } from "./public/provider-config.js";
 import { readTestOutcome, validAuditFolder } from "./audit-outcome.js";
 import { listWorkflows, readWorkflow, saveWorkflow } from "./workflows.js";
 import {
@@ -15,6 +17,8 @@ import {
   listSessions,
   sessionDirectory,
   readRun,
+  readRunDiagnostics,
+  recordRunFailure,
   saveStep,
   downloadSession,
 } from "./sessions.js";
@@ -24,6 +28,28 @@ const busy = new Set();
 const schemaPath = path.join(root, "step-schema.json");
 function invalid(message, status = 400) {
   return Object.assign(new Error(message), { status });
+}
+function runError(category, message) {
+  return Object.assign(new Error(message), { category });
+}
+function errorCategory(error) {
+  return error.category ?? (error.name === "TimeoutError" ? "timeout" : error.status < 500 ? "workflow" : "step");
+}
+function codexFailure(skill, failure, stderr) {
+  const local = skill.provider === "codex-local";
+  const context = local && failure.match(/request \((\d+) tokens\) exceeds the available context size \((\d+) tokens\)/i);
+  if (context)
+    return runError("context_limit", `Codex sent ${context[1]} tokens, but the local model has a ${context[2]}-token context window.`);
+  const diagnostic = failure + "\n" + stderr;
+  if (/violat(?:e|es|ing) (?:our )?usage policy|flagged[^\n]*policy/i.test(diagnostic))
+    return runError("policy", "Codex rejected the request with a policy flag. Review the prompt and earlier results before resuming.");
+  if (/invalid[ _-]prompt/i.test(diagnostic))
+    return runError("prompt", "Codex rejected the prompt. Review the recorded prompt before resuming.");
+  if (/not logged in|run [`']?codex login|\b401\b|invalid access token/i.test(diagnostic))
+    return runError("sign_in", "Codex needs a fresh sign-in. Run codex login.");
+  if (local)
+    return runError("local_runtime", `Codex could not complete the step with ${codexLocalProviders[skill.codexLocalProvider]} model “${skill.codexLocalModel}”. Check that the server is running and the model is installed.`);
+  return runError("codex", "Codex exited before returning a step result. Check the CLI connection and model settings.");
 }
 function validate(flow, requirePrompt = true) {
   if (
@@ -38,6 +64,14 @@ function validate(flow, requirePrompt = true) {
     throw invalid("Supply a first skill and a valid step limit.");
   if (requirePrompt && (typeof flow.goal !== "string" || !flow.goal.trim()))
     throw invalid("Supply an initial prompt.");
+  if (flow.runOptions !== undefined &&
+      (!flow.runOptions || typeof flow.runOptions !== "object" || Array.isArray(flow.runOptions) ||
+        Object.values(flow.runOptions).some((value) => typeof value !== "boolean")))
+    throw invalid("Invalid workflow run options.");
+  if (flow.providerDefaults?.codexModel && !validModelId(flow.providerDefaults.codexModel))
+    throw invalid("Enter a valid default Codex model ID.");
+  if (flow.providerDefaults?.reasoningEffort && !reasoningEfforts.includes(flow.providerDefaults.reasoningEffort))
+    throw invalid("Choose a supported Codex reasoning effort.");
   const nodes = new Map();
   const codexRuntimes = new Set();
   for (const skill of flow.skills) {
@@ -50,6 +84,8 @@ function validate(flow, requirePrompt = true) {
       typeof skill.prompt !== "string"
     )
       throw invalid("Invalid skill definition.");
+    if (skill.isolatedTests !== undefined && (typeof skill.isolatedTests !== "boolean" || isControlBlock(skill)))
+      throw invalid("Enable isolated tests on a skill, using a boolean setting.");
     nodes.set(skill.id, skill);
     if (isControlBlock(skill)) {
       if (skill.skillPath !== undefined)
@@ -81,7 +117,9 @@ function validate(flow, requirePrompt = true) {
       if (typeof skill.codexLocalModel !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,159}$/.test(skill.codexLocalModel))
         throw invalid("Enter an installed local model ID for Codex.");
       codexRuntimes.add(skill.codexLocalProvider);
-    } else if (skill.provider === "codex" && (!skill.model || /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,99}$/.test(skill.model))) {
+    } else if (skill.provider === "codex" && (!skill.model || validModelId(skill.model))) {
+      if (skill.reasoningEffort && !reasoningEfforts.includes(skill.reasoningEffort))
+        throw invalid("Choose a supported Codex reasoning effort.");
       codexRuntimes.add("codex");
     } else {
       throw invalid("Invalid model provider or Codex model ID.");
@@ -156,14 +194,12 @@ async function codexStep(dir, thread, skill, prompt, signal, { useTools = false,
       'approval_policy="never"',
       "-c",
       `features.shell_tool=${useTools}`,
-      ...(useTools ? [
-        "-c", "sandbox_workspace_write.network_access=false",
-        "-c", "sandbox_workspace_write.writable_roots=[]",
-      ] : []),
+      ...(useTools ? workspaceSandboxConfig : []),
       ...(schemaInPrompt ? [] : ["--output-schema", turnSchema]),
       "--output-last-message",
       output,
       ...(model ? ["-m", model] : []),
+      ...(!local && skill.reasoningEffort ? ["-c", `model_reasoning_effort="${skill.reasoningEffort}"`] : []),
       ...(thread ? [thread] : []),
       "-",
     ];
@@ -191,40 +227,32 @@ async function codexStep(dir, thread, skill, prompt, signal, { useTools = false,
           try {
             const event = JSON.parse(line);
             if (event.type === "thread.started") thread = event.thread_id;
-            if (event.type === "turn.failed") failure = event.error?.message ?? "";
+            if (event.type === "turn.failed" || event.type === "error")
+              failure = event.error?.message ?? event.message ?? failure;
           } catch {}
         }
       });
       child.stderr.on("data", (d) => (error = (error + d).slice(-4000)));
       child.on("error", (e) => {
         clearTimeout(timer);
-        reject(e);
+        reject(signal.aborted ? e : runError("launcher", "Skill-graph could not start the Codex CLI. Check CODEX_BIN or the installed CLI."));
       });
       child.on("close", (code) => {
         clearTimeout(timer);
         if (code === 0) resolve();
-        else if (timedOut) reject(Error(`Codex exceeded the ${timeoutMinutes}-minute limit for this step.`));
-        else {
-          const context = local && failure.match(/request \((\d+) tokens\) exceeds the available context size \((\d+) tokens\)/i);
-          reject(
-            Error(
-              context
-                ? `Codex sent ${context[1]} tokens, but the local model has a ${context[2]}-token context window.`
-                : local
-                ? `Codex could not complete the step with ${codexLocalProviders[skill.codexLocalProvider]} model “${model}”. Check that the server is running and the model is installed.`
-                : /not logged in|run [`']?codex login|\b401\b|invalid access token/i.test(error)
-                ? "Codex needs a fresh sign-in. Run codex login."
-                : "Codex could not complete this skill. Check the CLI connection and model settings.",
-            ),
-          );
-        }
+        else if (timedOut) reject(runError("timeout", `Codex exceeded the ${timeoutMinutes}-minute limit for this step.`));
+        else reject(codexFailure(skill, failure, error));
       });
       child.stdin.on("error", () => {});
       child.stdin.end(prompt);
     });
-    if (!thread) throw Error("Codex did not return a session ID.");
-    const content = await readFile(output, "utf8");
-    return { thread, reply: schemaInPrompt ? parseLocalReply(content) : JSON.parse(content) };
+    if (!thread) throw runError("output", "Codex did not return a session ID.");
+    try {
+      const content = await readFile(output, "utf8");
+      return { thread, reply: schemaInPrompt ? parseLocalReply(content) : JSON.parse(content) };
+    } catch {
+      throw runError("output", "Codex did not return a readable step result.");
+    }
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
@@ -284,6 +312,7 @@ async function step(dir, expected, signal, review) {
       skill: cursor,
       name: skill.name,
       message: reply.message,
+      time: new Date().toISOString(),
       next: limited ? null : next,
       limited,
       thread,
@@ -298,7 +327,11 @@ async function step(dir, expected, signal, review) {
         name: last.name, message: last.message, files: last.files,
         ...(last.outcome && { outcome: last.outcome }),
       } : { name: "Initial prompt", message: flow.goal, files: [] };
-      return { awaitingReview: { name: skill.name, prompt: skill.prompt, responseMode, source, options } };
+      const summary = last?.auditDecision ? history.at(-2) : undefined;
+      const auditSummary = summary && !isControlBlock(nodes.get(summary.skill))
+        ? { name: summary.name, message: summary.message, files: summary.files }
+        : undefined;
+      return { awaitingReview: { name: skill.name, prompt: skill.prompt, responseMode, source, options, auditSummary } };
     }
     if (!review || typeof review !== "object" || Array.isArray(review))
       throw invalid("Supply a decision for the pending human review.");
@@ -378,6 +411,8 @@ async function step(dir, expected, signal, review) {
   let nativeSkill;
   const codexInput = (content) => ({
     provider: skill.provider,
+    ...(skill.model && skill.provider === "codex" && { model: skill.model }),
+    ...(skill.reasoningEffort && skill.provider === "codex" && { reasoningEffort: skill.reasoningEffort }),
     ...(skill.provider === "codex-local" && { codexLocalProvider: skill.codexLocalProvider, codexLocalModel: skill.codexLocalModel }),
     messages: [{ role: "user", content }],
   });
@@ -409,7 +444,13 @@ async function step(dir, expected, signal, review) {
   const handoff = last && fromMessage(last) ? last.message : null;
   const producer = handoff ? history.findLast((prior) => !fromMessage(prior)) : null;
   const outcomes = downstreamOutcomes(routes, nodes, flow.edges);
-  const outputSchema = outcomes.length ? skillOutcomeSchema(outcomes) : undefined;
+  const guarded = flow.runOptions?.pauseOnRepeat && routes.length > 1;
+  const previousIndex = guarded ? history.findLastIndex((prior) => prior.skill === cursor) : -1;
+  const previous = previousIndex < 0 ? undefined : history[previousIndex];
+  const lastBlocker = previous?.blocker && !history.slice(previousIndex + 1).some((prior) => prior.humanReview)
+    ? previous : undefined;
+  const outcomeSchema = outcomes.length ? skillOutcomeSchema(outcomes) : undefined;
+  const outputSchema = guarded ? guardedRouteSchema(outcomeSchema) : outcomeSchema;
   const sections = [
     nativeSkill
       ? `Use [$${nativeSkill.name}](${nativeSkill.path}). Resolve supporting files relative to the skill folder.`
@@ -419,9 +460,27 @@ async function step(dir, expected, signal, review) {
     routes.length > 1
       ? "Choose one allowed destination ID for nextSkill.\nAllowed routes: " + JSON.stringify(routes)
       : "Leave nextSkill empty.",
-    ...(outputSchema ? ["Return an outcome for the If block using one of these exact values: " + JSON.stringify(outcomes) +
+    ...(outcomeSchema ? ["Return an outcome for the If block using one of these exact values: " + JSON.stringify(outcomes) +
       ". Give the evidence for your choice in message."] : []),
+    ...(guarded ? [
+      "When choosing a repair or rework route, return blocker as a short, stable lowercase key for the specific missing requirement or defect, using letters, digits, underscores or hyphens. Leave blocker empty when advancing or asking a human. Reuse the key if the same underlying blocker persists.",
+      ...(lastBlocker ? [`The preceding visit to this block chose ${nodes.get(lastBlocker.next)?.name ?? "a repair route"} for blocker “${lastBlocker.blocker}”.`] : []),
+    ] : []),
   ];
+  if (nativeSkill && flow.runOptions?.browserPreflight &&
+      !history.some((prior) => nodes.get(prior.skill)?.skillPath)) {
+    const { preflight } = await readRunDiagnostics(dir);
+    if (preflight) sections.push("Browser launch preflight: " + preflight.message);
+  }
+  if (skill.isolatedTests) sections.push(
+    `The workflow runs isolated tests after this turn. If a live check is required, include ${isolatedManifest} in files with UTF-8 JSON {"entry":"tests/live.cjs","files":["tests/live.cjs","path/to/deliverable"]}, replacing the paths with this project's actual files. Return the test script and every listed input as files with their full contents, matching the versions in the workspace. The runner copies only those returned files and executes the entry with node --test. Playwright and Chromium are available. The container permits its own 127.0.0.1 connections and has no internet or host access. Use self-contained tests that assert the actual user-visible or HTTP behaviour. The run will record the exit code and output after this turn. If the brief requires no live checks, omit the manifest.`,
+  );
+  if (last?.isolatedTest) {
+    const { status, message, output } = last.isolatedTest;
+    const record = path.join(dir, "step-" + String(last.number).padStart(5, "0"), "step.json");
+    sections.push(`Isolated test result recorded by Skill-graph: ${status}. ${message}\nEvidence and tested file digests: ${record}` +
+      (output ? `\nTest output:\n${output}` : ""));
+  }
   if (local) sections.push(
     ...(!handoff || producer ? ["Initial prompt: " + flow.goal] : []),
     "Workflow node: " + skill.name,
@@ -455,8 +514,8 @@ async function step(dir, expected, signal, review) {
   const prompt = sections.join("\n\n");
   let reply;
   if (local)
-    reply = await localReply(skill, prompt, signal, outputSchema, (messages) =>
-      writePrompt(dir, number, { provider: "local", messages }),
+    reply = await localReply(skill, prompt, signal, outputSchema, (messages, model) =>
+      writePrompt(dir, number, { provider: "local", model, messages }),
     );
   else {
     const record = codexInput(prompt);
@@ -487,16 +546,26 @@ async function step(dir, expected, signal, review) {
     !Array.isArray(reply.files) ||
     (schemaInPrompt && typeof reply.nextSkill !== "string")
   )
-    throw Error("The skill returned an incomplete result.");
+    throw runError("output", "The skill returned an incomplete result.");
   let next = null;
   if (routes.length === 1) next = routes[0].id;
   if (routes.length > 1) {
     if (!routes.some((r) => r.id === reply.nextSkill))
-      throw Error("The skill did not select a valid outgoing route.");
+      throw runError("routing", "The skill did not select a valid outgoing route.");
     next = reply.nextSkill;
   }
   const outcome = outputSchema && validOutcomeLabel(reply.outcome) ? reply.outcome : undefined;
-  return finish(reply, next, outcome ? { outcome } : {});
+  if (guarded && reply.blocker !== "" && !validOutcomeLabel(reply.blocker))
+    throw runError("routing", "The skill did not return a valid blocker key.");
+  const blocker = guarded ? reply.blocker : undefined;
+  const repeated = blocker && blocker === lastBlocker?.blocker && next === lastBlocker.next;
+  const isolatedTest = skill.isolatedTests ? await runIsolatedTests(reply.files, signal) : undefined;
+  return finish(reply, next, {
+    ...(outcome && { outcome }),
+    ...(blocker && { blocker }),
+    ...(isolatedTest && { isolatedTest }),
+    ...(repeated && { pauseReason: `Repeated blocker “${blocker}” at ${skill.name}. Review the evidence before resuming.` }),
+  });
 }
 const server = http.createServer(async (req, res) => {
   const json = (code, data) => {
@@ -559,8 +628,9 @@ const server = http.createServer(async (req, res) => {
     )
       return await downloadSession(p.slice(14, -4), res);
     if (req.method === "GET" && p.startsWith("/api/sessions/")) {
-      const { flow, history } = await readRun(await sessionDirectory(p.slice(14)));
-      return json(200, { flow, history });
+      const dir = await sessionDirectory(p.slice(14));
+      const [run, diagnostics] = await Promise.all([readRun(dir), readRunDiagnostics(dir)]);
+      return json(200, { ...run, ...diagnostics });
     }
     const updatingWorkflow = req.method === "PUT" && p.startsWith("/api/workflows/");
     if (updatingWorkflow || (req.method === "POST" && ["/api/sessions", "/api/step", "/api/workflows"].includes(p))) {
@@ -585,8 +655,8 @@ const server = http.createServer(async (req, res) => {
         if (!name || name.length > 100) throw invalid("Enter a workflow name of 1–100 characters.");
         const flow = body.flow;
         validate(flow, false);
-        const { skills, edges, entry, max, initialPrompt, providerDefaults } = flow;
-        const definition = { skills, edges, entry, max, initialPrompt, providerDefaults };
+        const { skills, edges, entry, max, initialPrompt, providerDefaults, runOptions } = flow;
+        const definition = { skills, edges, entry, max, initialPrompt, providerDefaults, runOptions };
         const id = updatingWorkflow ? p.slice("/api/workflows/".length) : undefined;
         if (updatingWorkflow && (!id || !Number.isInteger(body.revision) || body.revision < 1))
           throw invalid("Supply the saved workflow and its current revision.");
@@ -594,6 +664,17 @@ const server = http.createServer(async (req, res) => {
       }
       if (p === "/api/sessions") {
         validate(body);
+        const cloudSkills = body.skills.filter((node) => !isControlBlock(node) && node.provider === "codex");
+        const defaultModel = body.providerDefaults?.codexModel;
+        const defaultEffort = body.providerDefaults?.reasoningEffort;
+        const needsConfig = cloudSkills.some((skill) => !(skill.model || defaultModel) || !(skill.reasoningEffort || defaultEffort));
+        const { config } = needsConfig
+          ? await codexRequest(root, "config/read", { cwd: root, includeLayers: false }).catch(() => ({}))
+          : {};
+        for (const skill of cloudSkills) {
+          skill.model ||= defaultModel || (validModelId(config?.model) ? config.model : undefined);
+          skill.reasoningEffort ||= defaultEffort || (reasoningEfforts.includes(config?.model_reasoning_effort) ? config.model_reasoning_effort : undefined);
+        }
         const linked = body.skills.filter((skill) => skill.skillPath);
         if (linked.length) {
           const paths = new Set((await installedSkills(root, linked[0].provider === "codex-local")).map((skill) => skill.path));
@@ -603,7 +684,22 @@ const server = http.createServer(async (req, res) => {
             delete skill.system;
           }
         }
-        return json(201, { id: await createSession(body) });
+        const id = await createSession(body);
+        const runtimes = body.skills.filter((node) => !isControlBlock(node)).map(({
+          provider, model, reasoningEffort, codexLocalProvider, codexLocalModel, localModel,
+        }) => ({ provider, model, reasoningEffort, codexLocalProvider, codexLocalModel, localModel }));
+        if (!body.runOptions?.browserPreflight) return json(201, { id, runtimes });
+        const dir = await sessionDirectory(id);
+        const controller = new AbortController();
+        res.on("close", () => { if (!res.writableEnded) controller.abort(); });
+        busy.add(dir);
+        try {
+          const preflight = await checkBrowser(path.join(dir, "workspace"), controller.signal);
+          await writeFile(path.join(dir, "preflight.json"), JSON.stringify(preflight));
+          return json(201, { id, runtimes, preflight });
+        } finally {
+          busy.delete(dir);
+        }
       }
       const dir = await sessionDirectory(body.session);
       if (busy.has(dir)) throw invalid("A skill is already running.", 409);
@@ -614,6 +710,14 @@ const server = http.createServer(async (req, res) => {
       busy.add(dir);
       try {
         return json(200, await step(dir, body.expectedStep, controller.signal, body.review));
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          const { flow, history } = await readRun(dir);
+          const pending = history.length ? history.at(-1).next : flow.entry;
+          if (pending && body.expectedStep === history.length)
+            await recordRunFailure(dir, history.length + 1, error.message, errorCategory(error));
+        }
+        throw error;
       } finally {
         busy.delete(dir);
       }
@@ -640,6 +744,7 @@ const server = http.createServer(async (req, res) => {
     if (!res.destroyed)
       json(error.status || (error.code === "ENOENT" ? 404 : 500), {
         error: error.message,
+        ...(error.category && { category: error.category }),
       });
   }
 });

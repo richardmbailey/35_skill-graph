@@ -125,7 +125,19 @@
         <h3>Default model provider</h3>
         <div id="globalProvider"></div>
         <p class="note">Skills set to “Use default” follow this choice.</p>
-        <button type="submit" class="apply">✓ &nbsp; Save default</button>
+        <fieldset class="provider-group">
+          <legend>Codex defaults</legend>
+          <label for="defaultCodexModel">Codex model ID</label>
+          <input id="defaultCodexModel" type="text" maxlength="100" placeholder="CLI default">
+          <label for="defaultReasoningEffort">Reasoning effort</label>
+          <select id="defaultReasoningEffort"></select>
+        </fieldset>
+        <fieldset class="provider-group">
+          <legend>Workflow run</legend>
+          <label><input id="pauseOnRepeat" type="checkbox"> Pause on a repeated blocker</label>
+          <label><input id="browserPreflight" type="checkbox"> Check Chrome launch before the first step</label>
+        </fieldset>
+        <button type="submit" class="apply">✓ &nbsp; Save options</button>
       </form>
     </dialog>
     <dialog id="saveCopyDialog" aria-labelledby="saveCopyTitle">
@@ -146,8 +158,13 @@
         <p id="reviewQuestion" hidden></p>
         <section aria-labelledby="reviewSource">
           <h3 id="reviewSource">Incoming result</h3>
-          <div id="reviewIncoming" tabindex="0"></div>
+          <div id="reviewIncoming" class="review-result" tabindex="0"></div>
           <p id="reviewFiles" class="note" hidden></p>
+        </section>
+        <section id="reviewAuditSummary" aria-labelledby="reviewAuditSource" hidden>
+          <h3 id="reviewAuditSource"></h3>
+          <div id="reviewAuditIncoming" class="review-result" tabindex="0"></div>
+          <p id="reviewAuditFiles" class="note" hidden></p>
         </section>
         <div id="reviewOptionField" hidden>
           <label for="reviewOption">Choose an option</label>
