@@ -335,6 +335,13 @@ aside p {
   background-color: #faf5e9;
   background-image: radial-gradient(#b9af9d 1px, transparent 1.2px);
   background-size: 15px 15px;
+  cursor: grab;
+  touch-action: none;
+}
+#field.panning,
+#field.panning .node {
+  cursor: grabbing;
+  user-select: none;
 }
 #world,
 #wires,
@@ -585,6 +592,9 @@ aside p {
 .form textarea {
   resize: vertical;
   height: 78px;
+}
+.form #skillText {
+  height: clamp(230px, 50dvh, 600px);
 }
 .form select {
   font-family: inherit;

@@ -1,7 +1,7 @@
 import { apiBase, codexLocalProviders, defaultCodexLocalProvider, defaultProvider, isCodexProvider, isControlBlock, isHumanReview, isIfBlock, isPromptMessage, reviewResponseLimit, reviewResponseModes, sessionSkill, skillProvider, usesSkillOutcome } from "./provider-config.js";
 import { templates, plainType, art } from "./art.js";
 import { graph } from "./graph.js";
-import { fitCanvasAxis, maximumZoom, minimumZoom, nextZoom } from "./canvas-geometry.js";
+import { fitCanvasAxis, fitCanvasView, maximumZoom, minimumZoom, nextZoom } from "./canvas-geometry.js";
 import { enableLogResize } from "./pane-layout.js";
 import { promptDetails } from "./prompt-view.js";
 const $ = (s) => document.querySelector(s),
@@ -133,6 +133,8 @@ let selected = state.initialPrompt.id,
   temp = null,
   scale = 1,
   effectiveScale = 1,
+  pan = { x: 0, y: 0 },
+  panDrag = null,
   run = null,
   current = null,
   total = 0;
@@ -280,7 +282,7 @@ function render() {
       if (e.key === "Enter") select(a.id);
     };
     n.onpointerdown = (e) => {
-      if (run) return;
+      if (run || panDrag || !e.isPrimary || e.button !== 0) return;
       e.preventDefault();
       if (mode === "link" && !e.target.classList.contains("port")) {
         if (start) {
@@ -307,7 +309,6 @@ function render() {
   const links = state.edges.length + Number(Boolean(state.entry));
   const noun = state.skills.some(isControlBlock) ? "block" : "skill";
   $("#counts").textContent = `${blocks} ${noun}${blocks === 1 ? "" : "s"} · ${links} link${links === 1 ? "" : "s"}`;
-  placeNodes();
   paths();
 }
 function canvasPoint(e) {
@@ -333,15 +334,6 @@ function fittedNodePosition(point, element, viewport, world) {
 function setNodePosition(element, point) {
   element.style.left = point.x * 100 + "%";
   element.style.top = point.y * 100 + "%";
-}
-function placeNodes() {
-  const viewport = field.getBoundingClientRect();
-  const world = canvasWorld.getBoundingClientRect();
-  if (!world.width || !world.height) return;
-  for (const block of [state.initialPrompt, ...state.skills]) {
-    const element = node(block.id);
-    setNodePosition(element, fittedNodePosition(block, element, viewport, world));
-  }
 }
 function select(id) {
   selected = id;
@@ -428,7 +420,10 @@ function add(type, p) {
   selected = a.id;
   tab = "Configure";
   render();
-  Object.assign(a, fittedNodePosition(a, node(a.id), field.getBoundingClientRect(), canvasWorld.getBoundingClientRect()));
+  const element = node(a.id);
+  Object.assign(a, fittedNodePosition(a, element, field.getBoundingClientRect(), canvasWorld.getBoundingClientRect()));
+  setNodePosition(element, a);
+  paths();
   save();
   inspector();
   log("Canvas", a.name + " added to the flow.");
@@ -456,8 +451,13 @@ function addToLibrary(i) {
     '</small></span><span class="grip">⠿</span>';
   if (el.querySelector("canvas")) art(el.querySelector("canvas"), i >= templates.length ? plainType : i);
   el.ondragstart = (e) => e.dataTransfer.setData("text/skill", String(i));
-  el.onclick = () =>
-    add(i, { x: 0.32 + Math.random() * 0.3, y: 0.36 + Math.random() * 0.3 });
+  el.onclick = () => {
+    const viewport = field.getBoundingClientRect();
+    add(i, pos({
+      clientX: viewport.left + (0.32 + Math.random() * 0.3) * viewport.width,
+      clientY: viewport.top + (0.36 + Math.random() * 0.3) * viewport.height,
+    }));
+  };
   $("#roles").append(el);
 }
 pickerOrder.forEach(addToLibrary);
@@ -498,24 +498,68 @@ function setMode(m) {
 }
 $("#pointer").onclick = () => setMode("select");
 $("#link").onclick = () => setMode("link");
+field.addEventListener("pointerdown", (e) => {
+  if (drag || panDrag || !e.isPrimary || e.button !== 0 ||
+      e.target.closest(".node, .canvas-tools, .zoom")) return;
+  field.setPointerCapture(e.pointerId);
+  panDrag = { id: e.pointerId, x: e.clientX, y: e.clientY };
+  field.classList.add("panning");
+});
+field.addEventListener("pointermove", (e) => {
+  if (panDrag?.id !== e.pointerId) return;
+  pan.x += (e.clientX - panDrag.x) / effectiveScale;
+  pan.y += (e.clientY - panDrag.y) / effectiveScale;
+  panDrag.x = e.clientX;
+  panDrag.y = e.clientY;
+  paintCanvas();
+});
+field.addEventListener("lostpointercapture", (e) => {
+  if (panDrag?.id !== e.pointerId) return;
+  panDrag = null;
+  field.classList.remove("panning");
+});
 function zoom(delta) {
   scale = nextZoom(scale, delta);
   sizeCanvas();
+}
+function paintCanvas() {
+  const x = pan.x * effectiveScale;
+  const y = pan.y * effectiveScale;
+  canvasWorld.style.transform = `translate(${x}px, calc(-50% + ${y}px)) scale(${effectiveScale})`;
+  field.style.backgroundPosition = `${x}px ${y}px`;
+  paths();
 }
 function sizeCanvas() {
   const height = Math.max(300, field.clientHeight);
   effectiveScale = Math.max(minimumZoom, scale * Math.min(1, field.clientHeight / height));
   canvasWorld.style.height = height + "px";
-  canvasWorld.style.transform = `translateY(-50%) scale(${effectiveScale})`;
   field.style.setProperty("--canvas-scale", effectiveScale);
   $("#percent").textContent = Math.round(effectiveScale * 100) + "%";
   $("#minus").disabled = scale <= minimumZoom;
   $("#plus").disabled = scale >= maximumZoom;
-  placeNodes();
-  paths();
+  paintCanvas();
+}
+function fitWorkflow(onlyWhenClipped = false) {
+  const width = field.clientWidth;
+  const height = Math.max(300, field.clientHeight);
+  const blocks = [state.initialPrompt, ...state.skills].map((block) => {
+    const element = node(block.id);
+    return {
+      x: (block.x - 0.5) * width,
+      y: (block.y - 0.5) * height,
+      halfWidth: element.offsetWidth / 2 + 7,
+      halfHeight: element.offsetHeight / 2 + 7,
+    };
+  });
+  const baseZoom = Math.max(minimumZoom, field.clientHeight / height);
+  const view = fitCanvasView(blocks, width, field.clientHeight, baseZoom, onlyWhenClipped);
+  scale = view.zoom / baseZoom;
+  pan = { x: view.x, y: view.y };
+  sizeCanvas();
 }
 $("#plus").onclick = () => zoom(0.1);
 $("#minus").onclick = () => zoom(-0.1);
+$("#fitWorkflow").onclick = () => fitWorkflow();
 function providerControls(
   container,
   settings,
@@ -655,6 +699,33 @@ $("#openOptions").onclick = () => {
 };
 $("#closeOptions").onclick = () => $("#appOptions").close();
 
+async function showSkillText(form, skill) {
+  form.innerHTML = '<label for="skillText">Skill text</label>' +
+    '<p class="skill-source" hidden></p>' +
+    '<p class="note" role="status" hidden></p>' +
+    '<textarea id="skillText" readonly spellcheck="false"></textarea>';
+  const text = form.querySelector("#skillText");
+  if (!skill.skillPath) {
+    text.value = skill.system ?? "";
+    return;
+  }
+  const source = form.querySelector(".skill-source");
+  const notice = form.querySelector("[role=status]");
+  source.hidden = false;
+  source.textContent = skill.skillPath;
+  notice.textContent = "Loading skill text…";
+  notice.hidden = false;
+  try {
+    const response = await fetch("/api/installed-skills/source?" + new URLSearchParams({ path: skill.skillPath }));
+    const data = await response.json();
+    if (!response.ok) throw Error(data.error);
+    text.value = data.text;
+    notice.hidden = true;
+  } catch (error) {
+    notice.textContent = error.message;
+  }
+}
+
 function inspector() {
   inspectorEdited = false;
   const a = get(selected),
@@ -681,6 +752,9 @@ function inspector() {
   const branch = isIfBlock(a);
   const humanReview = isHumanReview(a);
   const skillOutcome = usesSkillOutcome(a);
+  const control = isControlBlock(a);
+  const views = control ? ["Configure", "Routes"] : ["Configure", "Routes", "Skill"];
+  if (control && tab === "Skill") tab = "Configure";
   ins.innerHTML =
     '<div class="profile" style="--card:' +
     a.color +
@@ -689,10 +763,10 @@ function inspector() {
     "</strong><small>" +
     category(a) +
     '</small></div></div><div class="tabs">' +
-    ["Configure", "Routes"]
+    views
       .map(
         (t) =>
-          '<button class="' +
+          '<button type="button" aria-pressed="' + (t === tab) + '" class="' +
           (t === tab ? "active" : "") +
           '">' +
           t +
@@ -700,7 +774,7 @@ function inspector() {
       )
       .join("") +
     '</div><div class="form"></div>';
-  if (!isControlBlock(a)) art(ins.querySelector("canvas"), a.type);
+  if (!control) art(ins.querySelector("canvas"), a.type);
   ins.querySelectorAll(".tabs button").forEach(
     (el) =>
       (el.onclick = () => {
@@ -709,6 +783,10 @@ function inspector() {
       }),
   );
   const form = ins.querySelector(".form");
+  if (tab === "Skill") {
+    showSkillText(form, a);
+    return;
+  }
   if (message && tab === "Configure") {
     form.innerHTML =
       '<label for="promptMessageText">Text to append</label><textarea id="promptMessageText" rows="8"></textarea>' +
@@ -1056,6 +1134,7 @@ function replaceCanvas(flow, workflow) {
   setMode("select");
   save();
   render();
+  fitWorkflow(true);
   inspector();
 }
 function canReplaceDraft() {
@@ -1280,6 +1359,7 @@ $("#play").onclick = async () => {
       total = history.length;
       $("#msgCount").textContent = total + (total === 1 ? " step" : " steps");
       render();
+      fitWorkflow(true);
       inspector();
       $("#logs").replaceChildren();
       logInitialPrompt(flow, session.id);
@@ -1352,6 +1432,7 @@ setMode("select");
 render();
 inspector();
 enableLogResize($("#editorPanes"), $("#logSplitter"), $("#executionConsole"));
+fitWorkflow(true);
 new ResizeObserver(sizeCanvas).observe(field);
 log("System", "Flow studio ready.");
 log("Canvas", state.skills.length + " skills on the canvas.");

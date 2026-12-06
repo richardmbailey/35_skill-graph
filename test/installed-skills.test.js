@@ -34,6 +34,7 @@ test("installed skills run after the initial prompt in the same Codex session", 
     ),
     symlink(path.join(project, "node_modules"), path.join(dir, "node_modules")),
     cp(path.join(project, "skills/build/SKILL.md"), installed),
+    cp(path.join(project, "skills/build/SKILL.md"), disabled),
   ]);
   await writeFile(audit, `import json, sys
 from pathlib import Path
@@ -116,6 +117,17 @@ if (args[0] === 'app-server') {
   });
   const catalog = await fetch(base + "/api/installed-skills").then((r) => r.json());
   assert.deepEqual(catalog, [{ name: "rb-example", description: "Example", path: installed }]);
+  const skillSource = (file) => fetch(base + "/api/installed-skills/source?" + new URLSearchParams({ path: file }));
+  const originalSource = await readFile(installed, "utf8");
+  assert.deepEqual(await skillSource(installed).then((response) => response.json()), { text: originalSource });
+  const revisedSource = originalSource + "\nNew instructions on disk.\n";
+  await writeFile(installed, revisedSource);
+  assert.deepEqual(await skillSource(installed).then((response) => response.json()), { text: revisedSource });
+  await writeFile(installed, originalSource);
+  for (const unreadable of [disabled, path.join(dir, "skills", "build", "SKILL.md")]) {
+    assert.equal((await skillSource(unreadable)).status, 404);
+  }
+  assert.equal((await fetch(base + "/api/installed-skills/source")).status, 400);
   const linked = { id: "linked", name: "Example", skillPath: installed, prompt: "Apply the example", provider: "codex" };
   const plain = { id: "plain", name: "Review", system: "Review the outcome", prompt: "Check the result", provider: "codex" };
   const repair = { ...plain, id: "repair", name: "Repair" };

@@ -507,7 +507,8 @@ const server = http.createServer(async (req, res) => {
     res.end(JSON.stringify(data));
   };
   try {
-    const p = new URL(req.url, "http://localhost").pathname;
+    const url = new URL(req.url, "http://localhost");
+    const p = url.pathname;
     if (req.method === "GET" && p === "/api/skills") {
       const definitions = Object.create(null);
       for (const entry of await readdir(path.join(root, "skills"), {
@@ -533,6 +534,13 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "GET" && p === "/api/installed-skills")
       return json(200, await installedSkills(root));
+    if (req.method === "GET" && p === "/api/installed-skills/source") {
+      const skillPath = url.searchParams.get("path");
+      if (!skillPath) throw invalid("Choose an installed skill to inspect.");
+      const skill = (await installedSkills(root)).find(({ path }) => path === skillPath);
+      if (!skill) throw invalid("This skill is no longer available in the installed skill library.", 404);
+      return json(200, { text: await readFile(skill.path, "utf8") });
+    }
     if (req.method === "GET" && p === "/api/workflows")
       return json(200, { workflows: await listWorkflows() });
     if (req.method === "GET" && p.startsWith("/api/workflows/"))
