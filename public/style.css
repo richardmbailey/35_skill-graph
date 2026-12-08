@@ -64,11 +64,19 @@ header i {
 }
 .runtime {
   margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   border: 1px solid #656073;
   border-radius: 5px;
   padding: 7px 11px;
   font: 12px var(--mono);
-  color: #e6e2eb;
+  background: transparent;
+  color: #fff;
+}
+.options-cog {
+  font-size: 22px;
+  line-height: 1;
 }
 .runtime b,
 footer b {
@@ -94,7 +102,7 @@ aside {
 }
 .sidebar-tabs {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   flex: none;
   gap: 3px;
   padding: 3px;
@@ -165,6 +173,9 @@ aside p {
 }
 .role:hover {
   transform: translateY(-2px);
+}
+.role[data-previewed] {
+  box-shadow: inset 0 0 0 2px var(--ink), 2px 3px var(--ink);
 }
 .role[hidden] {
   display: none;
@@ -316,7 +327,7 @@ aside p {
   min-width: 0;
   margin-left: 10px;
 }
-#flowCanvas .bar strong, #editGoal { white-space: nowrap; }
+#flowCanvas .bar strong, #editGoal, #returnDraft { white-space: nowrap; }
 #counts {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -470,6 +481,15 @@ aside p {
 .console .bar {
   height: 36px;
 }
+#visibilityNotice {
+  padding: 4px 13px;
+  background: #eef3f7;
+  color: #334b5b;
+  font-size: 12px;
+  max-height: 35%;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
 #logs {
   flex: 1;
   min-height: 0;
@@ -572,6 +592,12 @@ aside p {
 }
 .tabs .active {
   border-color: var(--ink);
+}
+fieldset.form {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
 .form label {
   display: block;
@@ -729,7 +755,7 @@ button:disabled {
   #workflowsPanel {
     max-height: min(360px, 55dvh);
   }
-  #roles {
+  #roles, #elements {
     display: flex;
     gap: 9px;
     overflow: auto;
@@ -780,7 +806,7 @@ button:disabled {
 }
 
 .log-actions { display:flex; align-items:center; gap:10px; }
-#archive, #closeArchives, #closeSaveCopy { border:1px solid var(--ink); border-radius:4px; background:var(--paper); padding:3px 7px; }
+#archive, #closeArchives, #closeSaveCopy, #replayRun, #returnDraft { border:1px solid var(--ink); border-radius:4px; background:var(--paper); padding:3px 7px; }
 #archives, #saveCopyDialog, #reviewDialog { width:min(440px,92vw); max-height:75dvh; border:2px solid var(--ink); border-radius:8px; padding:0; background:var(--paper); color:var(--ink); box-shadow:4px 4px var(--ink); }
 #archives::backdrop, #saveCopyDialog::backdrop, #reviewDialog::backdrop { background:#26203680; }
 #reviewDialog { width:min(650px,92vw); max-height:85dvh; }
@@ -820,7 +846,46 @@ button:disabled {
 #appOptions::backdrop {background:#26203680}
 #optionsForm {padding:5px 16px 16px}
 #optionsForm h3 {font-size:16px}
-#closeOptions {background:var(--paper);border:1px solid;border-radius:4px}
+#closeOptions, #closeSkillLibrary {background:var(--paper);border:1px solid;border-radius:4px}
+.options-navigation {border-top:1px solid #d6cbbb;padding:12px 16px}
+.options-navigation button, .skill-library-body button {
+  background: #fffaf2;
+  border: 1px solid var(--ink);
+  border-radius: 5px;
+  padding: 6px 9px;
+}
+#skillLibraryDialog {
+  width: min(610px, 94vw);
+  max-height: 88dvh;
+  padding: 0;
+  border: 2px solid var(--ink);
+  border-radius: 9px;
+  color: var(--ink);
+  background: var(--paper);
+  box-shadow: 4px 4px var(--ink);
+}
+#skillLibraryDialog::backdrop {background:#26203680}
+#skillLibraryDialog .bar {position:sticky;top:0;background:var(--paper);z-index:1}
+.skill-library-body {padding:0 16px 16px}
+.skill-library-body fieldset {min-width:0;margin:0;padding:0;border:0}
+.skill-library-body section, #skillLibraryConflicts, #createSkillSection {margin:16px 0}
+.skill-library-body h3, .skill-library-body legend {margin:0 0 6px;font-size:15px;font-weight:bold}
+.skill-library-body .note {margin:0 0 8px}
+.skill-library-body section > label {margin:0 0 6px}
+.skill-library-body summary {cursor:pointer;font-weight:bold}
+.skill-library-source, .skill-library-local, .skill-library-conflict {border-top:1px solid #ded2c1;padding:8px 0}
+.skill-library-source label, .skill-library-local label, .skill-library-conflict label {margin:0 0 4px}
+.skill-library-source label:has(input[type="text"]) {margin-top:8px}
+.skill-library-source small, .skill-library-local small, .skill-library-conflict small {display:block;color:var(--muted);overflow-wrap:anywhere}
+.skill-library-source button {margin-top:5px}
+.skill-library-local {display:flex;align-items:center;justify-content:space-between;gap:12px;overflow-wrap:anywhere}
+.skill-library-local label {flex:none;margin:0;font-weight:normal}
+.skill-library-conflict p {margin:5px 0 0;color:var(--muted)}
+#localSkillVisibility {max-height:230px;overflow:auto;padding-right:8px}
+#skillLibraryMessage:empty {display:none}
+#skillLibraryMessage li {margin-top:4px;overflow-wrap:anywhere}
+.library-actions {display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+#refreshSkillLibrary {background:#d9cbfa;font-weight:bold}
 .provider-group {margin:14px 0 0;padding:8px 10px;min-width:0;border:1px solid #b7a899;border-radius:5px}
 .provider-group legend {font-size:13px;font-weight:700;padding:0 4px}
 .form .provider-group label {margin:5px 0;font-weight:normal}
@@ -836,3 +901,7 @@ button:disabled {
 .route-row{margin:8px 0;padding-bottom:10px;border-bottom:1px solid #c9b9ac}
 #routeLabels{position:absolute;inset:0;pointer-events:none}
 #routeLabels span{position:absolute;transform:translate(-50%,-50%) scale(var(--canvas-scale,1));max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:4px;border:1px solid #a79d86;background:#fff9e9;padding:2px 5px;font:10px var(--mono)}
+
+.board-icon { font-size: 22px; line-height: 1; margin: 0 7px; }
+.node.message-board { border-style: dashed; }
+.board-post { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }

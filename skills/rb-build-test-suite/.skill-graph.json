@@ -1,0 +1,6 @@
+{
+  "toolAccess": true,
+  "dependencies": [
+    "rb-audit-test-suite"
+  ]
+}

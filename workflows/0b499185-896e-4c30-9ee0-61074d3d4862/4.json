@@ -1,0 +1,550 @@
+{
+  "name": "General Research · Agreement benchmark · Board off",
+  "flow": {
+    "skills": [
+      {
+        "id": "question",
+        "name": "Question gate",
+        "x": 0.18,
+        "y": 0.05,
+        "color": "#d4e4df",
+        "type": 6,
+        "prompt": "Use the Initial prompt as the research brief. It can specify the question, intended contribution, sources or data paths, constraints, stopping criteria and desired deliverable. State reasonable assumptions and use available evidence to settle material ambiguities when possible. The workflow continues autonomously when the gate permits work within the brief. Apply the gate to the stated objective, including replication, application or explanation if that is what the brief asks for. Preserve material constraints and the original question. Use at most two clarification or reframing passes after the original question assessment, three batches of parallel investigation in the whole run, and two manuscript text revisions in the whole run. Honour any tighter limits in the original brief. Count past work from returned artifacts. When the next action would exhaust the budget before it can be completed and checked, choose the reporting route and record what evidence would change the conclusion. Return research/question.md with the original and current questions, closest primary sources with precise locations, actual source coverage, the contribution and falsifiers, and the gate verdict. Record the cumulative clarification and reframing count, including a feasibility-requested reframe once it returns here. Choose proceed when an unresolved question is ready for feasibility assessment. Choose solved when existing evidence answers the requested question and no further work is in scope. Choose clarify when you can resolve a specific ambiguity in another pass using available evidence or a documented assumption. Choose reframe when the closest evidence permits a specific, useful revised question within the brief. Explain what the next pass should do. Choose blocked for an essential gap, an incompatible premise, or exhausted framing passes.",
+        "creativity": 60,
+        "provider": "codex",
+        "model": "gpt-6.2-sol",
+        "reasoningEffort": "high",
+        "requiredFiles": [
+          {
+            "path": "research/question.md"
+          }
+        ],
+        "librarySkill": "rb-research-question-gate",
+        "usesTools": true
+      },
+      {
+        "id": "question-outcome",
+        "name": "Question ready?",
+        "x": 0.47,
+        "y": 0.05,
+        "color": "#f8df92",
+        "kind": "if",
+        "outcomeSource": "skill",
+        "prompt": ""
+      },
+      {
+        "id": "clarify",
+        "name": "Clarify question",
+        "x": 0.15,
+        "y": -0.22,
+        "color": "#dbe5f7",
+        "kind": "prompt-message",
+        "prompt": "Resolve the specific ambiguity identified in the gate decision using accessible material or a stated, reversible assumption. Keep the original research aim and record this clarification pass."
+      },
+      {
+        "id": "reframe",
+        "name": "Reframe question",
+        "x": 0.47,
+        "y": -0.22,
+        "color": "#dbe5f7",
+        "kind": "prompt-message",
+        "prompt": "Use the specific reframe justified by the evidence and allowed by the original brief. Record the change, its effect on the contribution, and this framing pass. Reassess the revised question."
+      },
+      {
+        "id": "known-answer",
+        "name": "Known answer",
+        "x": 1.05,
+        "y": -0.22,
+        "color": "#dbe5f7",
+        "kind": "prompt-message",
+        "prompt": "Close with the existing answer, its source support and its relationship to the original question. Any unanswered part must remain visible."
+      },
+      {
+        "id": "feasibility",
+        "name": "Assess feasibility",
+        "x": 0.76,
+        "y": 0.05,
+        "color": "#d4e4df",
+        "type": 6,
+        "prompt": "Use the latest returned version of each named artifact in the run's archived step-*/files folders. The files array must contain the complete contents of all new or changed deliverables. Read research/question.md and verify critical dependencies where possible. Return research/feasibility.md with the required inputs, actual access or capability evidence, resources and time bounds, and the smallest credible investigation. Use feasible when meaningful work can run under recorded conditions, including a clearly scoped pilot or special case within the brief. Use reframe when a concrete scope change can resolve a specific feasibility failure inside the remaining framing allowance. Use blocked when the evidence, capability, authority or framing allowance needed to proceed is unavailable. Use at most two clarification or reframing passes after the original question assessment, three batches of parallel investigation in the whole run, and two manuscript text revisions in the whole run. Honour any tighter limits in the original brief. Count past work from returned artifacts. When the next action would exhaust the budget before it can be completed and checked, choose the reporting route and record what evidence would change the conclusion.",
+        "creativity": 60,
+        "provider": "codex",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": "",
+        "readWorkspace": true,
+        "model": "gpt-6.2-sol",
+        "reasoningEffort": "high",
+        "requiredFiles": [
+          {
+            "path": "research/feasibility.md"
+          }
+        ],
+        "librarySkill": "assess-research-feasibility"
+      },
+      {
+        "id": "feasibility-outcome",
+        "name": "Study feasible?",
+        "x": 1.05,
+        "y": 0.05,
+        "color": "#f8df92",
+        "kind": "if",
+        "outcomeSource": "skill",
+        "prompt": ""
+      },
+      {
+        "id": "approaches",
+        "name": "Find approaches",
+        "x": 0.98,
+        "y": 0.39,
+        "color": "#d4e4df",
+        "type": 6,
+        "prompt": "Use the latest returned version of each named artifact in the run's archived step-*/files folders. The files array must contain the complete contents of all new or changed deliverables. Read research/question.md, research/feasibility.md and any later research/execution.md, research/challenge.md or research/manuscript-review.md relevant to the return route. Return research/approaches.md. Develop distinct credible approaches to the same question, identify the decisive check for each, and retain useful failed work. Consider experimental, data-driven, modelling and theoretical methods where they fit the question. Choose two or three complementary approaches where feasible, or justify a single approach. For a retry, use a materially different approach tied to the latest finding and remaining budget. Use at most two clarification or reframing passes after the original question assessment, three batches of parallel investigation in the whole run, and two manuscript text revisions in the whole run. Honour any tighter limits in the original brief. Count past work from returned artifacts. When the next action would exhaust the budget before it can be completed and checked, choose the reporting route and record what evidence would change the conclusion.",
+        "creativity": 60,
+        "provider": "codex",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": "",
+        "readWorkspace": true,
+        "model": "gpt-6.2-sol",
+        "reasoningEffort": "high",
+        "requiredFiles": [
+          {
+            "path": "research/approaches.md"
+          }
+        ],
+        "librarySkill": "develop-research-approaches"
+      },
+      {
+        "id": "design",
+        "name": "Design trials",
+        "x": 0.71,
+        "y": 0.39,
+        "color": "#d4e4df",
+        "type": 6,
+        "prompt": "Use the latest returned version of each named artifact in the run's archived step-*/files folders. The files array must contain the complete contents of all new or changed deliverables. Return research/design.md with the smallest credible design for each selected approach, decision criteria and safeguards. If a credible investigation remains feasible within scope and budget, choose ready and also return research/trial-plan.json with the exact structure {\"trials\":[{\"id\":\"short-lowercase-slug\",\"task\":\"Self-contained question, method, inputs and decisive check.\",\"requiredFiles\":[\"relative-evidence-file\"]}]}. Plan two or three distinct trials when justified and feasible, or one when the evidence or authorised budget only supports one. Assign unique lowercase IDs made of letters, digits and hyphens. Give every task enough detail to start from a private work folder, including relevant input paths, evidence and resource limits. On a return, address the scientific defect or new approach with a changed design and a fresh trial plan that avoids repeated failed work. Choose blocked for a concrete blocker that prevents a credible authorised design or when a new batch exceeds the remaining limit. For blocked, record the blocker and the evidence or capability that would resolve it in research/design.md. Use at most two clarification or reframing passes after the original question assessment, three batches of parallel investigation in the whole run, and two manuscript text revisions in the whole run. Honour any tighter limits in the original brief. Count past work from returned artifacts. When the next action would exhaust the budget before it can be completed and checked, choose the reporting route and record what evidence would change the conclusion. Use this approved pre-results protocol for the repeat. Return these exact three assignments unchanged in research/trial-plan.json. Use their settings when writing research/design.md.\n[{\"id\":\"algebra\",\"task\":\"Use the Initial prompt and the supplied research/design.md from the run inputs. Can agreement identify the better classifier under independent errors, and how often does the plug-in rule switch at equal accuracy? Y is fair and independent of joint correctness indicators U,V. Observations are iid. A accuracy is .75, B accuracy is q and t=P(U=1,V=1). Derive s=P(agreement) from correctness and invert the t=.75q relation using k/n. For n=64 and 256 derive integer cutoffs with ties favoring A, compute exact binomial upper tails at q=.75, and find the smallest cutoffs giving tails at most .05. Independently check the tails by a recurrence or exact arithmetic, verify guard minimality and justify monotonicity for the independent composite null. Distinguish independent errors, tie switching, and fresh regret. Save algebra.md with derivation, values and a reproducible calculation. Put a short provisional finding and a checked finding in your own report. Use only local computation, up to five minutes of processing. Log discrepancies and missing evidence. Keep provisional results independent until the batch finishes.\",\"requiredFiles\":[\"algebra.md\"]},{\"id\":\"simulation\",\"task\":\"Use the Initial prompt and the supplied research/design.md from the run inputs. For n=64 and 256 compare always A, the plug-in cutoff floor(5n/8)+1, the smallest cutoff with upper binomial tail at most .05 at s=.625, and one fitted cutoff per n. A has accuracy .75. In order the (q,t) settings are (.55,.75×.55), (.75,.75×.75), (.90,.75×.90), (.65,.55), (.85,.65). Count n independent uniforms below s=.25−q+2t for each episode. Use Python random.Random seeds 202612071 and 202612072 respectively for 2,000 calibration and 4,000 evaluation episodes per setting and n. Stream order is n=64 then 256, with cells in listed order within each size. Choose B for k≥c. Search integer c from 0 through n+1 and minimize equal-weight calibration regret, breaking ties toward the larger c. Use exact hundredths for calibration loss. Freeze c before evaluation. Score using .25 for A and 1−q for B and subtract the lower of those errors for regret. Report held-out cell results and equal-weight averages by n, paired Monte Carlo standard errors and exact binomial comparisons for all fixed rules. Apply the equal-accuracy and always-A checks and inspect discrepancies against exact evaluation sampling uncertainty. Save simulation.py and simulation.md with Python version, resolved inputs, seeds, scores, cutoffs, results, checks and any deviations. Put a short provisional finding and a checked finding in your own report. Use only local standard-library processing, up to five minutes. Keep provisional results independent until the batch finishes.\",\"requiredFiles\":[\"simulation.md\",\"simulation.py\"]},{\"id\":\"bounds\",\"task\":\"Use the Initial prompt and the supplied research/design.md from the run inputs. Can the two specified dependent settings require opposite classifier choices while producing the same full unlabeled prediction-pair distribution? Y is fair and independent of the joint correctness indicators U,V. Observations are iid, A accuracy is .75, B accuracy is q, and t=P(U=1,V=1). Start with (q,t)=(.65,.55) and (.85,.65). Compute the four correctness masses in each case and verify they sum to one and produce the stated marginals. Enumerate the four ordered prediction-pair probabilities conditional on Y, then average over Y and check equality exactly. Show how equality extends to every iid sample size, including 64 and 256. If the witness works, derive the two regrets and the best worst-case regret for any randomized selection from unlabeled pairs. If it fails, identify the failed premise and limit the conclusion. Save bounds.md with exact tables and proof. Put a short provisional finding and a checked finding in your own report. Use only local arithmetic, up to five minutes of processing. Log any failed check and keep provisional results independent until the batch finishes.\",\"requiredFiles\":[\"bounds.md\"]}]",
+        "creativity": 60,
+        "provider": "codex",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": "",
+        "readWorkspace": true,
+        "model": "gpt-6.2-sol",
+        "reasoningEffort": "high",
+        "requiredFiles": [
+          {
+            "path": "research/design.md"
+          },
+          {
+            "path": "research/trial-plan.json",
+            "outcome": "ready"
+          }
+        ],
+        "librarySkill": "design-investigation"
+      },
+      {
+        "id": "design-outcome",
+        "name": "Trial plan ready?",
+        "x": 0.44,
+        "y": 0.39,
+        "color": "#f8df92",
+        "kind": "if",
+        "outcomeSource": "skill",
+        "prompt": ""
+      },
+      {
+        "id": "conduct",
+        "name": "Parallel trials",
+        "x": 0.17,
+        "y": 0.39,
+        "color": "#d4e4df",
+        "type": 6,
+        "prompt": "Use the latest research/design.md and research/trial-plan.json. Reconcile the actual worker outputs for the current batch. Return research/execution.md with the cumulative investigation count, the exact work attempted, checks, route-relevant results, contradictory findings, failures and missing evidence. Link the workers’ archived evidence under trials/<batch>/<idea>/ and return any new synthesis or evidence you create. Describe unrun work as unrun and preserve prior attempts. If no further credible authorised work fits the budget, explain the limiting condition. Use at most two clarification or reframing passes after the original question assessment, three batches of parallel investigation in the whole run, and two manuscript text revisions in the whole run. Honour any tighter limits in the original brief. Count past work from returned artifacts. When the next action would exhaust the budget before it can be completed and checked, choose the reporting route and record what evidence would change the conclusion.",
+        "creativity": 60,
+        "provider": "codex",
+        "parallelTrials": true,
+        "model": "gpt-6.2-sol",
+        "reasoningEffort": "high",
+        "requiredFiles": [
+          {
+            "path": "research/execution.md"
+          }
+        ],
+        "librarySkill": "conduct-research",
+        "usesTools": true
+      },
+      {
+        "id": "interpret",
+        "name": "Interpret results",
+        "x": -0.1,
+        "y": 0.39,
+        "color": "#d4e4df",
+        "type": 6,
+        "prompt": "Use the latest returned version of each named artifact in the run's archived step-*/files folders. The files array must contain the complete contents of all new or changed deliverables. Read the design, research/execution.md and its referenced worker evidence under trials/<batch>/<idea>/. Return research/interpretation.md. Compare the evidence across approaches, examine disagreements and preserve negative results. Tie each proposed claim to supporting evidence, uncertainty, and its scope; distinguish a supported negative finding from an inconclusive trial. Name the decisive unresolved check, if any. Name each worker and give a short synthesis of which claims the combined evidence supports or qualifies. On your return, read the current research/challenge.md and directly address the independent reviewer’s specific objection. Check the calculation or evidence and update research/interpretation.md with the reply, sources, and effect on the claim. When a board post is required, summarize the evidence on the first visit and answer the reviewer directly on the return.",
+        "creativity": 60,
+        "provider": "codex",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": "",
+        "readWorkspace": true,
+        "model": "gpt-6.2-sol",
+        "reasoningEffort": "high",
+        "requiredFiles": [
+          {
+            "path": "research/interpretation.md"
+          }
+        ],
+        "requireBoardPost": true,
+        "librarySkill": "interpret-research-results"
+      },
+      {
+        "id": "challenge",
+        "name": "Test the claims",
+        "x": -0.37,
+        "y": 0.39,
+        "color": "#ffbfd2",
+        "type": 2,
+        "prompt": "Start from the original brief and the index of returned artifacts. Read the relevant current versions using their indexed paths. Use the attempt or trial files referenced in research/execution.md to check the underlying evidence. A prior step's message or verdict is a pointer and must be verified against its artifacts. Identify the exact input versions, evidence inspected and checks performed. Return research/challenge.md with the verdict for each material claim, the evidence against it and a concrete discriminating test or repaired argument for an unresolved objection. Use supported when the results justify claims fit for the requested manuscript, including defensible negative findings. Use repair-design when a specific correction or added check can resolve a problem within the current approach. Use try-alternative when a materially different method is needed and a credible option remains. Use report when the brief calls for results alone or when the evidence, feasible approaches or remaining budget support only a bounded report. Use at most two clarification or reframing passes after the original question assessment, three batches of parallel investigation in the whole run, and two manuscript text revisions in the whole run. Honour any tighter limits in the original brief. Count past work from returned artifacts. When the next action would exhaust the budget before it can be completed and checked, choose the reporting route and record what evidence would change the conclusion. Use research/question.md and research/execution.md for the question and investigation counts, and research/manuscript.md and research/manuscript-revision.md for the text revision count. Earlier snapshots remain evidence of earlier attempts. On the first review, independently test the evidence and give one concrete, answerable challenge to the strongest or most fragile claim in research/challenge.md. Cite evidence and say what would change your verdict. Select respond even if only wording needs narrowing. After Interpret results replies in research/interpretation.md, independently verify the reply, record your disposition in research/challenge.md and use the original outcome criteria. Allow one reply per batch. When a board post is required, summarize your challenge or disposition.",
+        "creativity": 60,
+        "provider": "codex",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": "",
+        "readWorkspace": true,
+        "independentReview": true,
+        "model": "gpt-6.2-sol",
+        "reasoningEffort": "high",
+        "requiredFiles": [
+          {
+            "path": "research/challenge.md"
+          }
+        ],
+        "requireBoardPost": true,
+        "librarySkill": "challenge-research-results"
+      },
+      {
+        "id": "result-outcome",
+        "name": "Claims supported?",
+        "x": -0.37,
+        "y": 0.72,
+        "color": "#f8df92",
+        "kind": "if",
+        "outcomeSource": "skill",
+        "prompt": ""
+      },
+      {
+        "id": "write",
+        "name": "Draft manuscript",
+        "x": -0.1,
+        "y": 0.72,
+        "color": "#d4e4df",
+        "type": 6,
+        "prompt": "Use the latest returned version of each named artifact in the run's archived step-*/files folders. The files array must contain the complete contents of all new or changed deliverables. Write research/manuscript.md in the format and scope requested by the original brief. Cite accessible source material and give specific references to methods and evidence. Use the latest research/interpretation.md and research/challenge.md. Keep defensible negative, partial or conditional results visible, and regenerate the affected claims if returned from a new investigation. Return any referenced new figure or table with provenance and preserve the cumulative text revision count across redrafts.",
+        "creativity": 60,
+        "provider": "codex",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": "",
+        "readWorkspace": true,
+        "model": "gpt-6.2-sol",
+        "reasoningEffort": "high",
+        "requiredFiles": [
+          {
+            "path": "research/manuscript.md"
+          }
+        ],
+        "librarySkill": "write-research-manuscript"
+      },
+      {
+        "id": "review",
+        "name": "Peer review",
+        "x": 0.17,
+        "y": 0.72,
+        "color": "#ffbfd2",
+        "type": 2,
+        "prompt": "Start from the original brief and the index of returned artifacts. Read the relevant current versions using their indexed paths. Use the attempt or trial files referenced in research/execution.md to check the underlying evidence. A prior step's message or verdict is a pointer and must be verified against its artifacts. Identify the exact input versions, evidence inspected and checks performed. Independently review the latest research/manuscript.md against the brief, original sources and scientific evidence. Return research/manuscript-review.md, identifying the reviewed manuscript version, significant issues, decisive checks and remaining limits. Use ready when the brief is satisfied and all material claims have the required support. Use revise-text for a substantive change that the existing evidence can support. Use repair-design for a specific scientific defect requiring new evidence or analysis within the current approach. Use try-alternative when an unsupported headline claim needs a credible different approach. Use stop when a material issue remains and the evidence or remaining budget cannot close it. Use at most two clarification or reframing passes after the original question assessment, three batches of parallel investigation in the whole run, and two manuscript text revisions in the whole run. Honour any tighter limits in the original brief. Count past work from returned artifacts. When the next action would exhaust the budget before it can be completed and checked, choose the reporting route and record what evidence would change the conclusion. Use research/question.md and research/execution.md for the question and investigation counts, and research/manuscript.md and research/manuscript-revision.md for the text revision count. Earlier snapshots remain evidence of earlier attempts.",
+        "creativity": 60,
+        "provider": "codex",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": "",
+        "readWorkspace": true,
+        "independentReview": true,
+        "model": "gpt-6.2-sol",
+        "reasoningEffort": "high",
+        "requiredFiles": [
+          {
+            "path": "research/manuscript-review.md"
+          }
+        ],
+        "librarySkill": "review-research-manuscript"
+      },
+      {
+        "id": "manuscript-outcome",
+        "name": "Draft ready?",
+        "x": 0.44,
+        "y": 0.72,
+        "color": "#f8df92",
+        "kind": "if",
+        "outcomeSource": "skill",
+        "prompt": ""
+      },
+      {
+        "id": "revise",
+        "name": "Revise draft",
+        "x": 0.17,
+        "y": 1.01,
+        "color": "#d4e4df",
+        "type": 6,
+        "prompt": "Use the latest returned version of each named artifact in the run's archived step-*/files folders. The files array must contain the complete contents of all new or changed deliverables. Read the latest manuscript, its independent review and the underlying checked evidence. Respond to each material finding. Return revised research/manuscript.md and research/manuscript-revision.md, with the cumulative revision count, a finding-to-change record, and any remaining issue. Keep scientific claims within the evidence and send the revised manuscript through independent review again. Use at most two clarification or reframing passes after the original question assessment, three batches of parallel investigation in the whole run, and two manuscript text revisions in the whole run. Honour any tighter limits in the original brief. Count past work from returned artifacts. When the next action would exhaust the budget before it can be completed and checked, choose the reporting route and record what evidence would change the conclusion.",
+        "creativity": 60,
+        "provider": "codex",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": "",
+        "readWorkspace": true,
+        "model": "gpt-6.2-sol",
+        "reasoningEffort": "high",
+        "requiredFiles": [
+          {
+            "path": "research/manuscript.md"
+          },
+          {
+            "path": "research/manuscript-revision.md"
+          }
+        ],
+        "librarySkill": "revise-research-manuscript"
+      },
+      {
+        "id": "deliver",
+        "name": "Deliver paper",
+        "x": 0.44,
+        "y": 1.01,
+        "color": "#bcd9bf",
+        "type": 5,
+        "prompt": "Use the latest returned version of each named artifact in the run's archived step-*/files folders. The files array must contain the complete contents of all new or changed deliverables. Return research/summary.md with the answer, the reviewed manuscript and review paths, the status of each central claim, material limitations, and directions to the evidence. Use the latest manuscript version actually marked ready. Identify assumptions and remaining uncertainty, and record investigation and text revision counts.",
+        "creativity": 60,
+        "provider": "codex",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": "",
+        "readWorkspace": true,
+        "model": "gpt-6.2-sol",
+        "reasoningEffort": "high",
+        "requiredFiles": [
+          {
+            "path": "research/summary.md"
+          }
+        ],
+        "librarySkill": "deliver-research-results"
+      },
+      {
+        "id": "report",
+        "name": "Report outcome",
+        "x": 0.98,
+        "y": 0.72,
+        "color": "#bcd9bf",
+        "type": 5,
+        "prompt": "Use the latest returned version of each named artifact in the run's archived step-*/files folders. The files array must contain the complete contents of all new or changed deliverables. Return research/summary.md. If the question was answered by existing work, state the answer, sources and limits. If an investigation ran, state what it established, refuted or left open. If the run stopped, name the exact blocker or exhausted limit, work completed, available artifacts, and what evidence or capability would justify continuing. Label an unapproved manuscript as a draft and report any outstanding review issues. Include useful negative results and report actual counts when available.",
+        "creativity": 60,
+        "provider": "codex",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": "",
+        "readWorkspace": true,
+        "model": "gpt-6.2-sol",
+        "reasoningEffort": "high",
+        "requiredFiles": [
+          {
+            "path": "research/summary.md"
+          }
+        ],
+        "librarySkill": "report-research-outcome"
+      }
+    ],
+    "edges": [
+      [
+        "question",
+        "question-outcome",
+        ""
+      ],
+      [
+        "question-outcome",
+        "feasibility",
+        "proceed"
+      ],
+      [
+        "question-outcome",
+        "clarify",
+        "clarify"
+      ],
+      [
+        "question-outcome",
+        "reframe",
+        "reframe"
+      ],
+      [
+        "question-outcome",
+        "known-answer",
+        "solved"
+      ],
+      [
+        "question-outcome",
+        "report",
+        "blocked"
+      ],
+      [
+        "clarify",
+        "question",
+        ""
+      ],
+      [
+        "reframe",
+        "question",
+        ""
+      ],
+      [
+        "known-answer",
+        "report",
+        ""
+      ],
+      [
+        "feasibility",
+        "feasibility-outcome",
+        ""
+      ],
+      [
+        "feasibility-outcome",
+        "approaches",
+        "feasible"
+      ],
+      [
+        "feasibility-outcome",
+        "reframe",
+        "reframe"
+      ],
+      [
+        "feasibility-outcome",
+        "report",
+        "blocked"
+      ],
+      [
+        "approaches",
+        "design",
+        ""
+      ],
+      [
+        "design",
+        "design-outcome",
+        ""
+      ],
+      [
+        "design-outcome",
+        "conduct",
+        "ready"
+      ],
+      [
+        "design-outcome",
+        "report",
+        "blocked"
+      ],
+      [
+        "conduct",
+        "interpret",
+        ""
+      ],
+      [
+        "interpret",
+        "challenge",
+        ""
+      ],
+      [
+        "challenge",
+        "result-outcome",
+        ""
+      ],
+      [
+        "result-outcome",
+        "write",
+        "supported"
+      ],
+      [
+        "result-outcome",
+        "design",
+        "repair-design"
+      ],
+      [
+        "result-outcome",
+        "approaches",
+        "try-alternative"
+      ],
+      [
+        "result-outcome",
+        "report",
+        "report"
+      ],
+      [
+        "write",
+        "review",
+        ""
+      ],
+      [
+        "review",
+        "manuscript-outcome",
+        ""
+      ],
+      [
+        "manuscript-outcome",
+        "deliver",
+        "ready"
+      ],
+      [
+        "manuscript-outcome",
+        "revise",
+        "revise-text"
+      ],
+      [
+        "manuscript-outcome",
+        "design",
+        "repair-design"
+      ],
+      [
+        "manuscript-outcome",
+        "approaches",
+        "try-alternative"
+      ],
+      [
+        "manuscript-outcome",
+        "report",
+        "stop"
+      ],
+      [
+        "revise",
+        "review",
+        ""
+      ],
+      [
+        "result-outcome",
+        "interpret",
+        "respond"
+      ]
+    ],
+    "entry": "design",
+    "max": 100,
+    "initialPrompt": {
+      "x": -0.11,
+      "y": 0.05
+    },
+    "providerDefaults": {
+      "provider": "codex",
+      "localAddress": "http://127.0.0.1:1234/v1",
+      "localModel": "",
+      "codexModel": "gpt-6.2-sol",
+      "reasoningEffort": "high"
+    },
+    "runOptions": {
+      "pauseOnRepeat": false,
+      "browserPreflight": false
+    },
+    "boards": [
+      {
+        "id": "research-board-1",
+        "name": "Research findings",
+        "x": 0.05,
+        "y": 0.56,
+        "skills": []
+      }
+    ]
+  },
+  "revision": 4
+}

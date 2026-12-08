@@ -29,7 +29,7 @@ export function promptDetails({ session, number }) {
       if (!prompts.length) body.textContent = "No prompt was recorded for this turn.";
       for (const [index, prompt] of prompts.entries()) {
         const label = document.createElement("p");
-        label.textContent = prompts.length > 1 ? "Attempt " + (index + 1) : "";
+        label.textContent = prompt.participant ?? (prompts.length > 1 ? "Attempt " + (index + 1) : "");
         if (label.textContent) body.append(label);
         const provider = prompt.provider === "codex-local"
           ? `Codex via ${codexLocalProviders[prompt.codexLocalProvider]} (${prompt.codexLocalModel})`

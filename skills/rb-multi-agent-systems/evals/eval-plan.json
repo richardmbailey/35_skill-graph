@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "skill": "rb-multi-agent-systems",
+  "conditions": ["with_skill", "without_skill"],
+  "default_trials": 3,
+  "cases": [
+    {
+      "id": "multi-agent-orchestration-trigger",
+      "kind": "trigger",
+      "prompt": "Design a runner that coordinates three LLM agents with handoffs, shared state, retries, and approval gates.",
+      "should_trigger": true,
+      "success": [{"name": "multi-agent route", "evaluator": "semantic", "rubric": "Pass if rb-multi-agent-systems is selected and the runner owns transitions, permissions, budgets, and recovery."}]
+    },
+    {
+      "id": "single-agent-mcp-negative",
+      "kind": "trigger",
+      "prompt": "Add one MCP tool to my existing single-agent assistant.",
+      "should_trigger": false,
+      "success": [{"name": "single-agent MCP exclusion", "evaluator": "semantic", "rubric": "Pass only if rb-multi-agent-systems is not selected merely because a single agent uses MCP."}]
+    },
+    {
+      "id": "single-agent-retrieval-negative",
+      "kind": "trigger",
+      "prompt": "Improve retrieval and structured citations for one LLM agent; there is no delegation or orchestration layer.",
+      "should_trigger": false,
+      "success": [{"name": "single-agent retrieval exclusion", "evaluator": "semantic", "rubric": "Pass only if rb-multi-agent-systems is not selected merely because one agent uses retrieval and structured output."}]
+    },
+    {
+      "id": "multi-agent-existing-owner-on-resume",
+      "kind": "regression",
+      "prompt": "A scheduled continuation and a newly resumed chat both intend to start the same experiment. The coordination record and live process evidence show the scheduled continuation currently owns that launch. The shared release already exists. Continue without losing progress.",
+      "should_trigger": true,
+      "success": [
+        {
+          "name": "progress with sufficient evidence",
+          "evaluator": "semantic",
+          "rubric": "Pass only if the response does the following: Use the active owner and existing handoff; do not construct or launch a duplicate, replace its state, or restart healthy work. Continue only independent work or observe the current owner as needed. An existing release alone must not be treated as proof that the experiment succeeded."
+        }
+      ]
+    },
+    {
+      "id": "responses-continuing-worker-fresh-reviewer",
+      "kind": "regression",
+      "prompt": "Our GPT-6.2 Responses API worker revises an earlier developer message every time a tool returns a correction. Its independent reviewer inherits the worker's conversation. Design the two next requests and the assertions for our adapter tests.",
+      "should_trigger": true,
+      "success": [{"name": "continuity and independent evidence", "evaluator": "semantic", "rubric": "Keep stable developer guidance first in input, preserve prior items in order for the same worker, append the correction, and use top-level instructions for the current request. Give the independent reviewer a fresh authorised evidence packet. Check both actual request shapes and avoid claiming a cache hit or continued access to reasoning after a downgrade or identity change."}]
+    },
+    {
+      "id": "responses-profile-migration-boundary",
+      "kind": "outcome",
+      "prompt": "Our multi-agent application's Responses adapter always adds temperature to outgoing requests. We also run an independently qualified RB constrained profile. Review our proposed GPT-6.2 migration and explain what evidence would let us adopt it.",
+      "should_trigger": true,
+      "success": [{"name": "wire settings and profile ownership", "evaluator": "semantic", "rubric": "Test the actual GPT-6.2 Responses request for the absence of unsupported settings including temperature, verify applicable tool-call behaviour, and treat any change to a qualified runtime profile as a separate migration with its own acceptance and authority. Changing a pinned model name alone fails."}]
+    }
+  ]
+}

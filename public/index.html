@@ -16,20 +16,24 @@
         id="openOptions"
         aria-haspopup="dialog"
       >
-        ⚙ &nbsp; App options
+        <span class="options-cog" aria-hidden="true">⚙︎</span> App options
       </button>
     </header>
     <main>
       <aside class="library">
         <div class="sidebar-tabs" id="sidebarTabs" role="tablist" aria-label="Left panel">
-          <button id="skillsTab" type="button" role="tab" aria-selected="true" aria-controls="skillsPanel">Skill library</button>
+          <button id="skillsTab" type="button" role="tab" aria-selected="true" aria-controls="skillsPanel">Skills</button>
+          <button id="elementsTab" type="button" role="tab" aria-selected="false" aria-controls="elementsPanel" tabindex="-1">Elements</button>
           <button id="workflowsTab" type="button" role="tab" aria-selected="false" aria-controls="workflowsPanel" tabindex="-1">Workflows</button>
         </div>
         <section class="sidebar-view" id="skillsPanel" role="tabpanel" aria-labelledby="skillsTab">
-          <p class="skill-library-hint">Drag a block onto the canvas.</p>
+          <p class="skill-library-hint">Click to inspect a skill. Drag it onto the canvas to add it.</p>
           <input type="search" id="skillSearch" aria-label="Search skills" placeholder="Search skills" />
-          <p id="skillCatalogStatus" role="status">Loading installed skills…</p>
+          <p id="skillCatalogStatus" role="status">Loading skill library…</p>
           <div id="roles"></div>
+        </section>
+        <section class="sidebar-view" id="elementsPanel" role="tabpanel" aria-labelledby="elementsTab" hidden>
+          <div id="elements"></div>
         </section>
         <section class="sidebar-view" id="workflowsPanel" role="tabpanel" aria-labelledby="workflowsTab" hidden>
           <fieldset id="workflowControls">
@@ -58,6 +62,7 @@
               <div class="canvas-actions">
                 <span id="counts"></span>
                 <button id="editGoal" type="button">Initial prompt</button>
+                <button id="returnDraft" type="button" hidden>Return to draft</button>
               </div>
             </div>
             <div id="field">
@@ -95,9 +100,11 @@
               <strong><span class="logicon">▤</span> Execution log</strong
               ><span class="log-actions"
                 ><span id="msgCount">0 steps</span
+                ><button id="replayRun" type="button" title="Start a fresh run with the archived skill definitions" hidden>Replay run</button
                 ><button id="archive">Archives</button></span
               >
             </div>
+            <div id="visibilityNotice" role="status" hidden></div>
             <div id="logs" aria-live="polite"></div>
           </div>
         </div>
@@ -139,6 +146,72 @@
         </fieldset>
         <button type="submit" class="apply">✓ &nbsp; Save options</button>
       </form>
+      <div class="options-navigation">
+        <button type="button" id="openSkillLibrary" aria-haspopup="dialog">Skill library</button>
+      </div>
+    </dialog>
+    <dialog id="skillLibraryDialog" aria-labelledby="skillLibraryTitle">
+      <div class="bar">
+        <strong id="skillLibraryTitle">Skill library</strong>
+        <button type="button" id="closeSkillLibrary" aria-label="Close skill library">×</button>
+      </div>
+      <div class="skill-library-body">
+        <p id="skillLibraryMessage" role="status"></p>
+        <form id="skillLibrarySettings" class="form" hidden>
+          <fieldset id="skillLibraryControls">
+            <section aria-labelledby="skillSourcesTitle">
+              <h3 id="skillSourcesTitle">Import sources</h3>
+              <p class="note">Refresh copies skills from enabled sources into this project’s library.</p>
+              <div id="skillLibrarySources"></div>
+              <button type="button" id="addSkillSource">Add folder</button>
+            </section>
+            <section>
+              <label for="skillImportExclusions">Exclude IDs from import</label>
+              <p class="note" id="skillExclusionsHelp">Enter one skill ID per line. This applies to future imports and updates.</p>
+              <textarea id="skillImportExclusions" aria-describedby="skillExclusionsHelp" spellcheck="false" rows="3"></textarea>
+            </section>
+            <section aria-labelledby="localSkillsTitle">
+              <h3 id="localSkillsTitle">Local skills</h3>
+              <p class="note">Turn off “Show in menu” to hide a skill while keeping it available to existing workflows.</p>
+              <div id="localSkillVisibility"></div>
+            </section>
+            <section aria-labelledby="elementVisibilityTitle">
+              <h3 id="elementVisibilityTitle">Elements</h3>
+              <div id="elementVisibility"></div>
+            </section>
+            <div class="library-actions">
+              <button type="submit">Save settings</button>
+              <button type="submit" id="refreshSkillLibrary">Import or refresh skills</button>
+            </div>
+          </fieldset>
+        </form>
+        <form id="skillLibraryConflicts" class="form" hidden>
+          <fieldset id="skillConflictControls">
+            <legend>Import conflicts</legend>
+            <div id="skillConflictList"></div>
+            <div class="library-actions">
+              <button type="submit">Apply choices</button>
+            </div>
+          </fieldset>
+        </form>
+        <details id="createSkillSection" hidden>
+          <summary>Create a skill</summary>
+          <form id="createLibrarySkill" class="form">
+            <fieldset id="createSkillControls">
+              <label for="newSkillId">Skill ID</label>
+              <input id="newSkillId" name="id" maxlength="64" pattern="[a-z0-9][a-z0-9_\-]{0,63}" placeholder="my-skill" required type="text">
+              <label for="newSkillDescription">Description</label>
+              <input id="newSkillDescription" name="description" required type="text">
+              <label for="newSkillInstructions">Instructions in Markdown</label>
+              <textarea id="newSkillInstructions" name="instructions" required></textarea>
+              <label><input type="checkbox" name="toolAccess"> Give this skill tool access through Codex</label>
+              <div class="library-actions">
+                <button type="submit">Create skill</button>
+              </div>
+            </fieldset>
+          </form>
+        </details>
+      </div>
     </dialog>
     <dialog id="saveCopyDialog" aria-labelledby="saveCopyTitle">
       <div class="bar">
@@ -186,12 +259,13 @@
         <strong id="archiveTitle">Session archives</strong
         ><button id="closeArchives" aria-label="Close archives">×</button>
       </div>
-      <p>View a saved execution log or download its workflow, prompts and files.</p>
+      <p>Open a saved run to inspect its log and skills, or download its workflow, prompts and files.</p>
+      <p id="archiveMessage" role="status" hidden></p>
       <ul id="savedSessions"></ul>
     </dialog>
     <footer>
       <span><b>●</b> <span id="status">Ready to run</span></span
-      ><span>Skill-graph &nbsp; / &nbsp; v1.0</span>
+      ><span>Skill-graph &nbsp; / &nbsp; v0.1.0</span>
     </footer>
     <script type="module" src="/app.js"></script>
   </body>

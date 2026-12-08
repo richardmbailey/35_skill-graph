@@ -11,8 +11,33 @@ import { test } from "node:test";
 import { sessionSkill } from "../public/provider-config.js";
 
 const project = fileURLToPath(new URL("../", import.meta.url));
+const researchTrials = [
+  { id: "sensitivity", task: "Compare the sensitivity of the estimator to the baseline parameter." },
+  { id: "diagnostic", task: "Check whether independent residuals reveal a systematic error." },
+];
 
-test("installed skills run after the initial prompt in the same Codex session", { timeout: 45000 }, async (t) => {
+async function assertSavedSkills(base, stored, submitted) {
+  assert.equal(stored.length, submitted.length);
+  for (const [index, node] of stored.entries()) {
+    const {system, ...original} = submitted[index];
+    if (original.skillPath) {
+      const {skillPath, ...other} = original;
+      assert.deepEqual(node, {...other, librarySkill:path.basename(path.dirname(skillPath)), usesTools:true});
+      continue;
+    }
+    if (typeof system !== "string") {
+      assert.deepEqual(node, original);
+      continue;
+    }
+    const {librarySkill, ...configuration} = node;
+    assert.deepEqual(configuration, original);
+    const result = await fetch(base + "/api/skill-source?" + new URLSearchParams({librarySkill}));
+    assert.equal(result.status, 200);
+    assert.ok((await result.json()).content.includes(system));
+  }
+}
+
+async function startTestServer(t, { installResearchSkill = false, importExamples = true } = {}) {
   const dir = await mkdtemp(path.join(tmpdir(), "skill-arcade-test-"));
   const cli = path.join(dir, "fake-codex.cjs");
   const log = path.join(dir, "turns.jsonl");
@@ -20,22 +45,32 @@ test("installed skills run after the initial prompt in the same Codex session", 
   const audit = path.join(dir, "fake-audit.py");
   const installed = path.join(dir, "installed", "rb-example", "SKILL.md");
   const disabled = path.join(dir, "installed", "rb-disabled", "SKILL.md");
+  const conductResearch = installResearchSkill ? path.join(dir, "installed", "conduct-research", "SKILL.md") : "";
   let server;
-  t.after(async () => {
+  async function stop() {
     if (server && server.exitCode === null && server.signalCode === null) {
       server.kill();
       await once(server, "close");
     }
+  }
+  t.after(async () => {
+    await stop();
     await rm(dir, { recursive: true, force: true });
   });
   await Promise.all([
-    ...["server.js", "skill-catalog.js", "prompt-records.js", "sessions.js", "workflows.js", "local-model.js", "audit-outcome.js", "browser-preflight.js", "isolated-tests.js", "package.json", "step-schema.json", "public", "skills"].map(
+    ...["server.js", "skill-dependencies.js", "skill-library.js", "runtime", "run-connections.js", "skill-catalog.js", "skill-definitions.js", "skill-snapshots.js", "prompt-records.js", "sessions.js", "workflows.js", "local-model.js", "audit-outcome.js", "browser-preflight.js", "isolated-tests.js", "parallel-trials.js", "message-boards.js", "package.json", "step-schema.json", "public", "skills"].map(
       (name) => cp(path.join(project, name), path.join(dir, name), { recursive: true }),
     ),
     symlink(path.join(project, "node_modules"), path.join(dir, "node_modules")),
     cp(path.join(project, "skills/build/SKILL.md"), installed),
     cp(path.join(project, "skills/build/SKILL.md"), disabled),
   ]);
+  if (conductResearch) {
+    // Use the test research package in this disposable library.
+    await rm(path.join(dir, "skills", "conduct-research"), {recursive:true,force:true});
+    await mkdir(path.dirname(conductResearch), { recursive: true });
+    await writeFile(conductResearch, "---\nname: conduct-research\ndescription: Research fixture\n---\nCompare the results of the assigned trials.\n");
+  }
   await writeFile(audit, `import json, sys
 from pathlib import Path
 assert sys.argv[1] == 'status' and sys.argv[2] == '--state-dir' and sys.argv[4] == '--require-verified'
@@ -48,8 +83,9 @@ sys.exit(0 if state['status'] == 'verified_local' else 1)
   await writeFile(cli, `#!/usr/bin/env node
 const fs = require('node:fs');
 const readline = require('node:readline');
+const { randomUUID } = require('node:crypto');
 const args = process.argv.slice(2);
-const thread = 'b6eb32c2-79aa-4053-b614-91bd168170f3';
+const researchTrials = ${JSON.stringify(researchTrials)};
 if (args[0] === 'sandbox') {
   if (!args.includes('sandbox_workspace_write.network_access=false') || !args.includes('--headless')) process.exit(2);
   fs.appendFileSync(process.env.ARCADE_TEST_LOG, JSON.stringify({preflight:true, args}) + '\\n');
@@ -60,25 +96,28 @@ if (args[0] === 'sandbox') {
     if (method === 'initialize') console.log(JSON.stringify({id, result: {}}));
     if (method === 'config/read') console.log(JSON.stringify({id, result: {config: {model: 'test-default', model_reasoning_effort: 'medium'}}}));
     if (method === 'thread/read') console.log(JSON.stringify({id, result: {thread: {path: process.env.ARCADE_TEST_TRANSCRIPT}}}));
+    if (method === 'skills/list') fs.appendFileSync(process.env.ARCADE_TEST_LOG+'.discovery','list\\n');
     if (method === 'skills/list') console.log(JSON.stringify({id, result: {data: [{
       cwd: params.cwds[0], skills: [
         {name: 'rb-example', path: process.env.ARCADE_TEST_SKILL, description: 'Example', enabled: true},
         {name: 'rb-disabled', path: process.env.ARCADE_TEST_DISABLED, enabled: false},
+        ...(process.env.ARCADE_TEST_RESEARCH ? [
+          {name: 'conduct-research', path: process.env.ARCADE_TEST_RESEARCH, description: 'Research fixture', enabled: true},
+        ] : []),
       ],
     }]}}));
   });
 } else {
   const prompt = fs.readFileSync(0, 'utf8');
-  fs.appendFileSync(process.env.ARCADE_TEST_LOG, JSON.stringify({prompt, args, cwd: process.cwd()}) + '\\n');
-  const turn = require('node:crypto').randomUUID();
+  const thread = args.includes('resume') ? args.at(-2) : randomUUID();
+  fs.appendFileSync(process.env.ARCADE_TEST_LOG, JSON.stringify({prompt, args, thread, cwd: process.cwd()}) + '\\n');
+  const turn = randomUUID();
   const append = (entry) => fs.appendFileSync(process.env.ARCADE_TEST_TRANSCRIPT, JSON.stringify(entry) + '\\n');
   const user = (text) => append({type:'response_item',payload:{type:'message',role:'user',content:[{type:'input_text',text}]}});
   append({type:'event_msg',payload:{type:'task_started',turn_id:turn}});
   user(prompt);
-  const linked = prompt.includes('Use [$rb-example]');
-  if (linked) {
-    user('<skill>\\n<name>rb-example</name>\\n<path>' + process.env.ARCADE_TEST_SKILL + '</path>\\nExpanded by Codex.\\n</skill>');
-  }
+  const linked = prompt.includes('description: Implement the plan.');
+  const research = prompt.includes('description: Research fixture');
   console.log(JSON.stringify({type: 'thread.started', thread_id: thread}));
   if (prompt.includes('Simulate one policy rejection') && !fs.existsSync('.policy-attempt')) {
     fs.writeFileSync('.policy-attempt', '');
@@ -86,6 +125,69 @@ if (args[0] === 'sandbox') {
     process.exit(1);
   }
   const output = args[args.indexOf('--output-last-message') + 1];
+  const returnArtifact = (message, path, content, nextSkill = '') => {
+    fs.writeFileSync(output, JSON.stringify({message, files: [{path, encoding: 'utf8', content}], nextSkill}));
+  };
+  if (prompt.includes('Step directions: Write a board test post')) {
+    returnArtifact('Recorded a note', 'board-posts/methods.md', 'Use stratified samples.');
+    process.exit();
+  }
+  if (prompt.includes('Step directions: Prepare the trial plan fixture.')) {
+    const kind = prompt.match(/Trial plan type: (valid|invalid|missing)/)[1];
+    if (kind === 'missing') {
+      returnArtifact('Planned research without specifying trials', 'research/design.md', 'Research design without trials');
+    } else {
+      const trials = kind === 'valid' ? researchTrials : [researchTrials[0], researchTrials[0]];
+      returnArtifact('Prepared the research trial plan', 'research/trial-plan.json', JSON.stringify({trials}));
+    }
+    process.exit();
+  }
+  const trial = !args.includes('resume') && researchTrials.find(({task}) => prompt.includes(task));
+  if (trial) {
+    console.log(JSON.stringify({type:'item.completed',item:{type:'command_execution',command:'node check.js',exit_code:0,status:'completed'}}));
+    // Wait until the sibling has started, so sequential dispatch cannot pass.
+    const sibling = researchTrials.find(({id}) => id !== trial.id);
+    const deadline = Date.now() + 5000;
+    const timer = setInterval(() => {
+      const turns = fs.readFileSync(process.env.ARCADE_TEST_LOG, 'utf8').split('\\n').slice(0, -1).map(JSON.parse);
+      if (turns.some((turn) => turn.args && !turn.args.includes('resume') && turn.prompt.includes(sibling.task))) {
+        clearInterval(timer);
+        const noteFiles = fs.readdirSync('.').filter(name => name === 'board-note.md' || name.startsWith('board-post-'));
+        for (const name of noteFiles) fs.writeFileSync(name, 'Board note from ' + trial.id);
+        const script = '#!/usr/bin/env node\\nconsole.log(42)\\n';
+        fs.writeFileSync('check.js', script);
+        fs.chmodSync('check.js', 0o755);
+        fs.writeFileSync(output, JSON.stringify({ message:'Worker finding for ' + trial.id, nextSkill:'', files:[
+          {path:'result.json', encoding:'utf8', content:JSON.stringify({trial:trial.id})},
+          {path:'check.js', encoding:'utf8', content:script}
+        ] }));
+        fs.appendFileSync(process.env.ARCADE_TEST_LOG, JSON.stringify({completedTrial: trial.id}) + '\\n');
+      } else if (Date.now() > deadline) {
+        console.error('The sibling trial did not start while this worker was running.');
+        process.exit(1);
+      }
+    }, 20);
+    return;
+  }
+  if (research) {
+    returnArtifact('Author synthesis of the completed trials', 'research/synthesis.md', 'Author combined the two trial reports');
+    process.exit();
+  }
+  if (prompt.includes('Step directions: Write the independent review fixture draft')) {
+    const revision = prompt.includes('Revisited theory review finding') ? 3 : prompt.includes('First theory review finding') ? 2 : 1;
+    returnArtifact('Private author conversation for draft ' + revision, 'drafts/claim.md', 'Draft bytes for revision ' + revision,
+      revision === 1 ? 'pre-review' : 'funding-review');
+    process.exit();
+  }
+  if (prompt.includes('Step directions: Check the mathematical claim independently')) {
+    const finding = prompt.includes('step-00005') ? 'Revisited theory review finding' : 'First theory review finding';
+    returnArtifact(finding, 'reports/theory.md', finding + ' report bytes');
+    process.exit();
+  }
+  if (prompt.includes('Step directions: Check the funding evidence independently')) {
+    returnArtifact('Funding review finding', 'reports/funding.md', 'Funding report bytes');
+    process.exit();
+  }
   if (prompt.includes('Simulate a repeated test blocker')) {
     const schema = JSON.parse(fs.readFileSync(args[args.indexOf('--output-schema') + 1], 'utf8'));
     if (!schema.required.includes('blocker')) process.exit(2);
@@ -104,47 +206,69 @@ if (args[0] === 'sandbox') {
     : {message: 'OK', files: [], nextSkill: ''}));
 }
 `, { mode: 0o700 });
-  server = spawn(process.execPath, ["server.js"], {
-    cwd: dir,
-    env: {
-      ...process.env,
-      HOST: "127.0.0.1",
-      PORT: "0",
-      CODEX_BIN: cli,
-      SKILL_GRAPH_AUDIT_SCRIPT: audit,
-      SKILL_GRAPH_CHROME_BIN: process.execPath,
-      ARCADE_TEST_SKILL: installed,
-      ARCADE_TEST_DISABLED: disabled,
-      ARCADE_TEST_LOG: log,
-      ARCADE_TEST_TRANSCRIPT: transcript,
-    },
-  });
-  let errors = "";
-  server.stderr.on("data", (chunk) => { errors += chunk; });
-  const lines = createInterface({ input: server.stdout });
-  const ready = await Promise.race([
-    once(lines, "line").then(([line]) => line),
-    once(server, "close").then(() => { throw Error(errors || "Skill-graph exited before startup."); }),
-  ]);
-  const base = "http://127.0.0.1:" + ready.match(/\d+$/)[0];
+  let base;
+  async function restart() {
+    await stop();
+    server = spawn(process.execPath, ["server.js"], {
+      cwd: dir,
+      env: {
+        ...process.env,
+        HOST: "127.0.0.1",
+        PORT: "0",
+        CODEX_BIN: cli,
+        SKILL_GRAPH_AUDIT_SCRIPT: audit,
+        SKILL_GRAPH_CHROME_BIN: process.execPath,
+        ARCADE_TEST_SKILL: installed,
+        ARCADE_TEST_DISABLED: disabled,
+        ARCADE_TEST_RESEARCH: conductResearch,
+        ARCADE_TEST_LOG: log,
+        ARCADE_TEST_TRANSCRIPT: transcript,
+      },
+    });
+    let errors = "";
+    server.stderr.on("data", (chunk) => { errors += chunk; });
+    const lines = createInterface({ input: server.stdout });
+    const ready = await Promise.race([
+      once(lines, "line").then(([line]) => line),
+      once(server, "close").then(() => { throw Error(errors || "Skill-graph exited before startup."); }),
+    ]);
+    base = "http://127.0.0.1:" + ready.match(/\d+$/)[0];
+  }
+  await restart();
   const post = (endpoint, body, method = "POST") => fetch(base + endpoint, {
     method,
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-  const catalog = await fetch(base + "/api/installed-skills").then((r) => r.json());
-  assert.deepEqual(catalog, [{ name: "rb-example", description: "Example", path: installed }]);
-  const skillSource = (file) => fetch(base + "/api/installed-skills/source?" + new URLSearchParams({ path: file }));
+  if (importExamples) {
+    const setup = await post("/api/skill-library/settings", {
+      sources:[{id:"fixture",label:"Test skill directory",path:path.join(dir,"installed"),enabled:true}],
+      excluded:["rb-disabled"]
+    });
+    assert.equal(setup.status,200, await setup.text());
+    const refreshed=await post("/api/skill-library/refresh",{});
+    const imported=await refreshed.json();
+    assert.equal(refreshed.status,200,JSON.stringify(imported));
+    assert.ok(imported.imported.includes("rb-example"), JSON.stringify(imported));
+  }
+  return { get base() { return base; }, dir, log, installed, disabled, conductResearch, post, restart };
+}
+
+test("installed skills run after the initial prompt in the same Codex session", { timeout: 45000 }, async (t) => {
+  const { base, dir, log, installed, disabled, post } = await startTestServer(t);
+  const catalog = await fetch(base + "/api/skill-library").then(r => r.json());
+  assert.ok(catalog.skills.some(s => s.id === "rb-example" && s.toolAccess));
+  assert.ok(!catalog.skills.some(s => s.id === "rb-disabled"));
+  const skillSource = () => fetch(base + "/api/skill-source?librarySkill=rb-example").then(r => r.json());
   const originalSource = await readFile(installed, "utf8");
-  assert.deepEqual(await skillSource(installed).then((response) => response.json()), { text: originalSource });
+  assert.equal((await skillSource()).content, originalSource);
   const revisedSource = originalSource + "\nNew instructions on disk.\n";
   await writeFile(installed, revisedSource);
-  assert.deepEqual(await skillSource(installed).then((response) => response.json()), { text: revisedSource });
+  assert.equal((await skillSource()).content, originalSource);
+  assert.equal((await post("/api/skill-library/refresh", {})).status, 200);
+  assert.equal((await skillSource()).content, revisedSource);
   await writeFile(installed, originalSource);
-  for (const unreadable of [disabled, path.join(dir, "skills", "build", "SKILL.md")]) {
-    assert.equal((await skillSource(unreadable)).status, 404);
-  }
-  assert.equal((await fetch(base + "/api/installed-skills/source")).status, 400);
+  assert.equal((await post("/api/skill-library/refresh", {})).status, 200);
   const linked = { id: "linked", name: "Example", skillPath: installed, prompt: "Apply the example", provider: "codex" };
   const plain = { id: "plain", name: "Review", system: "Review the outcome", prompt: "Check the result", provider: "codex" };
   const repair = { ...plain, id: "repair", name: "Repair" };
@@ -159,7 +283,7 @@ if (args[0] === 'sandbox') {
   assert.equal(excessive.status, 400);
   for (const skill of [{ ...linked, skillPath: disabled }, { ...linked, provider: "local" }]) {
     const invalid = await post("/api/sessions", { ...flow, skills: [skill, plain, repair] });
-    assert.equal(invalid.status, 400);
+    assert.ok([400,404,409].includes(invalid.status), await invalid.text());
   }
   const savedWorkflow = await post("/api/workflows", {
     name: "Reusable review flow",
@@ -171,7 +295,7 @@ if (args[0] === 'sandbox') {
   assert.deepEqual(catalogResponse.workflows, [{ id: workflowId, name: "Reusable review flow", revision: 1 }]);
   const reopened = await fetch(base + "/api/workflows/" + workflowId).then((r) => r.json());
   assert.equal(reopened.flow.goal, undefined);
-  assert.deepEqual(reopened.flow.skills, flow.skills);
+  await assertSavedSkills(base, reopened.flow.skills, flow.skills);
   assert.deepEqual(reopened.flow.edges, flow.edges);
   assert.deepEqual(reopened.flow.initialPrompt, { x: 0.15, y: 0.2 });
   const firstRevision = path.join(dir, "workflows", workflowId + ".json");
@@ -208,11 +332,13 @@ if (args[0] === 'sandbox') {
   assert.equal(first.next, plain.id);
   assert.equal(last.next, null);
   assert.equal(first.thread, last.thread);
+  assert.equal(last.reviewerThread, undefined);
   const [initial, skill, review, ...extraTurns] = (await readFile(log, "utf8")).trim().split("\n").map(JSON.parse);
   assert.deepEqual(extraTurns, []);
   assert.ok(initial.prompt.includes(flow.goal));
   assert.ok(!initial.args.includes("resume"));
-  assert.ok(skill.prompt.includes(`[$rb-example](${installed})`));
+  assert.ok(skill.prompt.includes(originalSource));
+  assert.ok(!skill.prompt.includes(installed));
   assert.match(skill.prompt, /Allowed routes:.*Ready for review.*Needs a fix/);
   assert.match(review.prompt, /Step directions: Check the result/);
   assert.match(review.prompt, /Leave nextSkill empty/);
@@ -229,10 +355,10 @@ if (args[0] === 'sandbox') {
   const recordedSkill = (await prompts(id, 1)).prompts[0];
   assert.equal(recordedSkill.messages[0].content, skill.prompt);
   assert.match(recordedSkill.messages[0].content, /Step directions: Apply the example/);
-  assert.deepEqual(recordedSkill.invokedSkills, [`<skill>\n<name>rb-example</name>\n<path>${installed}</path>\nExpanded by Codex.\n</skill>`]);
-  assert.equal(recordedSkill.skillFile, undefined);
+  assert.equal(recordedSkill.invokedSkills, undefined);
   assert.equal((await prompts(id, 2)).prompts[0].messages[0].content, review.prompt);
   const zip = Buffer.from(await (await fetch(base + `/api/sessions/${id}.zip`)).arrayBuffer());
+  assert.ok(zip.includes(Buffer.from(`${id}/connections.json`)));
   assert.ok(zip.includes(Buffer.from(`${id}/prompts/1/`)));
 
   const { id: modeRun } = await post("/api/sessions", flow).then((response) => response.json());
@@ -284,7 +410,9 @@ with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as archive:
   assert.equal(modes[`${modeRun}/output/legacy`], 0o111);
   assert.equal(modes[`${modeRun}/output/legacy-different`], 0);
   const saved = JSON.parse(await readFile(path.join(dir, "sessions", id, "workflow.json"), "utf8"));
-  assert.equal(saved.skills[0].skillPath, installed);
+  assert.equal(saved.skills[0].skillPath, undefined);
+  assert.equal(saved.skills[0].librarySkill, "rb-example");
+  assert.equal(saved.skills[0].usesTools, true);
   assert.equal(saved.skills[0].system, undefined);
 
   const sentMessages = [];
@@ -377,7 +505,7 @@ with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as archive:
   assert.equal(steeringDraft.status, 201);
   const { id: steeringId } = await steeringDraft.json();
   const storedSteering = (await fetch(base + "/api/workflows/" + steeringId).then((response) => response.json())).flow;
-  assert.deepEqual(storedSteering.skills, steeringFlow.skills);
+  await assertSavedSkills(base, storedSteering.skills, steeringFlow.skills);
   assert.deepEqual(storedSteering.edges, steeringFlow.edges);
   const branching = { ...steeringFlow, edges: [...steeringFlow.edges, [steering.id, plain.id, ""]] };
   const invalidBranch = await post("/api/sessions", branching);
@@ -700,7 +828,7 @@ with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as archive:
   assert.equal(savedHuman.status, 201);
   const humanWorkflow = (await savedHuman.json()).id;
   const humanDefinition = await fetch(base + "/api/workflows/" + humanWorkflow).then((response) => response.json());
-  assert.deepEqual(humanDefinition.flow.skills, humanFlow.skills);
+  await assertSavedSkills(base, humanDefinition.flow.skills, humanFlow.skills);
   assert.deepEqual(humanDefinition.flow.edges, humanFlow.edges);
   const duplicateHumanChoice = { ...humanFlow, edges: [...humanFlow.edges.slice(0, 2), [human.id, repair.id, " approve "]] };
   assert.equal((await post("/api/sessions", duplicateHumanChoice)).status, 400);
@@ -810,4 +938,436 @@ with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as archive:
   const recovered = await advance(failureRun, 1);
   assert.equal(recovered.thread, beforeFailure.thread);
   assert.equal(recovered.next, null);
+});
+
+test("independent Codex reviews use fresh threads and pass archived findings to the author", { timeout: 15000 }, async (t) => {
+  const fixture = await startTestServer(t);
+  const { log, installed, post, restart } = fixture;
+  const author = {
+    id: "author", name: "Author", provider: "codex",
+    prompt: "Write the independent review fixture draft.",
+    system: "Develop the claim and revise it in light of review.",
+  };
+  const beforeReview = {
+    id: "pre-review", name: "Private author note", kind: "prompt-message",
+    prompt: "Private author steering text",
+  };
+  const theoryReview = {
+    id: "theory-review", name: "Theory review", provider: "codex", independentReview: true,
+    prompt: "Check the mathematical claim independently.",
+    system: "Evaluate the proof and report gaps.",
+  };
+  const fundingReview = {
+    ...theoryReview, id: "funding-review", name: "Funding review",
+    prompt: "Check the funding evidence independently.",
+    system: "Evaluate the proposed costs and report gaps.",
+  };
+  const afterReview = {
+    id: "post-review", name: "Revision directions", kind: "prompt-message",
+    prompt: "Revise the draft in response to the archived review.",
+  };
+  const flow = {
+    goal: "Develop a mathematical claim and a funding case for its evaluation.",
+    entry: author.id,
+    skills: [author, beforeReview, theoryReview, fundingReview, afterReview],
+    edges: [
+      [author.id, beforeReview.id, "Review initial draft"],
+      [author.id, fundingReview.id, "Review revised draft"],
+      [beforeReview.id, theoryReview.id, ""],
+      [theoryReview.id, afterReview.id, ""],
+      [fundingReview.id, theoryReview.id, ""],
+      [afterReview.id, author.id, ""],
+    ],
+    max: 9,
+  };
+  for (const skill of [
+    { ...theoryReview, independentReview: "true" },
+    { ...theoryReview, provider: "local", localAddress: "http://127.0.0.1:11434", localModel: "test" },
+    { ...theoryReview, skillPath: installed },
+    { ...beforeReview, independentReview: true },
+  ]) {
+    const response = await post("/api/sessions", { ...flow, entry: skill.id, skills: [skill], edges: [] });
+    assert.equal(response.status, 400, JSON.stringify(skill));
+  }
+
+  const saved = await post("/api/workflows", { name: "Independent reviews", flow });
+  assert.equal(saved.status, 201);
+  const { id: workflow } = await saved.json();
+  const get = (endpoint) => fetch(fixture.base + endpoint).then((response) => response.json());
+  const reopened = await get("/api/workflows/" + workflow);
+  await assertSavedSkills(fixture.base, reopened.flow.skills, flow.skills);
+  const created = await post("/api/sessions", { ...reopened.flow, goal: flow.goal });
+  assert.equal(created.status, 201);
+  const { id: run } = await created.json();
+  const archive = "/api/sessions/" + run;
+  const history = [];
+  async function advance(skill) {
+    const response = await post("/api/step", { session: run, expectedStep: history.length });
+    const step = await response.json();
+    assert.equal(response.status, 200, step.error);
+    assert.equal(step.skill, skill.id);
+    history.push(step);
+    return step;
+  }
+  const firstDraft = await advance(author);
+  await advance(beforeReview);
+  const firstTheory = await advance(theoryReview);
+  await advance(afterReview);
+
+  await restart();
+  assert.deepEqual((await get(archive)).history, history);
+  const secondDraft = await advance(author);
+  const funding = await advance(fundingReview);
+  const secondTheory = await advance(theoryReview);
+  await advance(afterReview);
+  const lastDraft = await advance(author);
+  assert.equal(lastDraft.next, null);
+  assert.equal(lastDraft.limited, true);
+  assert.deepEqual((await get(archive)).history, history);
+
+  assert.ok(firstDraft.thread);
+  assert.ok(history.every((step) => step.thread === firstDraft.thread));
+  const reviewers = [firstTheory, funding, secondTheory];
+  assert.ok(reviewers.every((step) => typeof step.reviewerThread === "string" && step.reviewerThread));
+  assert.equal(new Set([firstDraft.thread, ...reviewers.map((step) => step.reviewerThread)]).size, 4);
+
+  const turns = (await readFile(log, "utf8")).trim().split("\n").map(JSON.parse);
+  assert.equal(turns.length, 7);
+  const [opening, writing, theory, revising, fund, revisit, finishing] = turns;
+  assert.equal(opening.thread, firstDraft.thread);
+  assert.ok(!opening.args.includes("resume"));
+  for (const turn of [writing, revising, finishing]) {
+    assert.ok(turn.args.includes("resume"));
+    assert.equal(turn.args.at(-2), firstDraft.thread);
+  }
+  for (const [turn, step, skill] of [[theory, firstTheory, theoryReview], [fund, funding, fundingReview], [revisit, secondTheory, theoryReview]]) {
+    assert.ok(!turn.args.includes("resume"));
+    assert.equal(turn.thread, step.reviewerThread);
+    assert.ok(turn.args.includes("memories") && turn.args.includes("--disable"));
+    assert.equal(turn.cwd, opening.cwd);
+    assert.equal(turn.args[turn.args.indexOf("--sandbox") + 1], "read-only");
+    assert.ok(turn.args.includes("features.shell_tool=true"));
+    for (const text of [flow.goal, skill.system, skill.prompt]) assert.ok(turn.prompt.includes(text));
+    for (const privateText of [
+      beforeReview.prompt, afterReview.prompt, firstDraft.message, secondDraft.message,
+      ...reviewers.map((review) => review.message), "Draft bytes for revision", "report bytes",
+    ]) assert.ok(!turn.prompt.includes(privateText), privateText);
+    assert.equal((await get(archive + "/prompts/" + step.number)).prompts[0].messages[0].content, turn.prompt);
+  }
+
+  const artifact = (step, name) => path.join(path.dirname(opening.cwd),
+    "step-" + String(step.number).padStart(5, "0"), "files", name);
+  const firstDraftPath = artifact(firstDraft, "drafts/claim.md");
+  const secondDraftPath = artifact(secondDraft, "drafts/claim.md");
+  assert.match(await readFile(firstDraftPath, "utf8"), /revision 1/);
+  assert.match(await readFile(secondDraftPath, "utf8"), /revision 2/);
+  assert.match(await readFile(artifact(lastDraft, "drafts/claim.md"), "utf8"), /revision 3/);
+  assert.ok(theory.prompt.includes(firstDraftPath));
+  for (const turn of [fund, revisit]) {
+    assert.ok(turn.prompt.includes(secondDraftPath));
+    assert.ok(!turn.prompt.includes(firstDraftPath));
+  }
+  assert.ok(revising.prompt.includes(afterReview.prompt));
+  assert.ok(revising.prompt.includes(firstTheory.message));
+  assert.ok(revising.prompt.includes(artifact(firstTheory, "reports/theory.md")));
+  assert.ok(finishing.prompt.includes(afterReview.prompt));
+  for (const review of [funding, secondTheory]) {
+    const report = artifact(review, review.files[0]);
+    assert.ok(finishing.prompt.includes(review.message));
+    assert.ok(finishing.prompt.includes(report));
+    assert.match(await readFile(report, "utf8"), /report bytes/);
+  }
+});
+
+test("parallel research trials finish in separate Codex conversations before author synthesis", { timeout: 30000 }, async (t) => {
+  const { base, conductResearch, installed, log, post } = await startTestServer(t, { installResearchSkill: true });
+  const design = {
+    id: "design", name: "Design", provider: "codex", system: "Prepare the investigation.",
+  };
+  const research = {
+    id: "research", name: "Conduct research", provider: "codex", skillPath: conductResearch,
+    prompt: "Synthesize the completed trial results.", parallelTrials: true,
+  };
+  const flow = {
+    goal: "Determine what accounts for the estimator's behavior.",
+    entry: design.id,
+    edges: [[design.id, research.id, ""]],
+    max: 5,
+  };
+  async function startRun(kind) {
+    const designer = { ...design, prompt: `Prepare the trial plan fixture. Trial plan type: ${kind}.` };
+    const response = await post("/api/sessions", { ...flow, skills: [designer, research] });
+    const result = await response.json();
+    assert.equal(response.status, 201, result.error);
+    const firstResponse = await post("/api/step", { session: result.id, expectedStep: 0 });
+    const first = await firstResponse.json();
+    assert.equal(firstResponse.status, 200, first.error);
+    assert.equal(first.skill, design.id);
+    assert.equal(first.next, research.id);
+    return { id: result.id, first };
+  }
+
+  const namedBoard = {id:"methods",name:"Methods",skills:["research"],x:1,y:1};
+  const namedRun = await post("/api/sessions", { ...flow, boards:[namedBoard], skills:[
+    {...design,prompt:"Prepare the trial plan fixture. Trial plan type: valid."}, research
+  ]}).then(r=>r.json());
+  for (const expectedStep of [0,1]) {
+    const response = await post("/api/step",{session:namedRun.id,expectedStep});
+    assert.equal(response.status,200,await response.text());
+  }
+  const namedPosts = await fetch(base + "/api/sessions/"+namedRun.id+"/boards/methods").then(r=>r.json());
+  assert.deepEqual(namedPosts.posts.map(post=>post.text).sort(), researchTrials.map(trial=>"Board note from "+trial.id).sort());
+
+  const invalidSetting = await post("/api/sessions", {
+    ...flow,
+    entry: research.id,
+    skills: [{ ...research, skillPath: installed }],
+    edges: [],
+  });
+  assert.equal(invalidSetting.status, 400);
+
+  for (const kind of ["missing", "invalid"]) {
+    const { id, first } = await startRun(kind);
+    const loggedBefore = await readFile(log, "utf8");
+    const failure = await post("/api/step", { session: id, expectedStep: 1 });
+    const result = await failure.json();
+    assert.ok(failure.status >= 400, JSON.stringify(result));
+    assert.match(result.error, /trial/i);
+    assert.equal(await readFile(log, "utf8"), loggedBefore);
+    const archive = await fetch(base + "/api/sessions/" + id).then((response) => response.json());
+    assert.deepEqual(archive.history, [first]);
+  }
+
+  // An older valid plan cannot authorize new workers after a later design omits its plan.
+  const firstDesign = { ...design, prompt: "Prepare the trial plan fixture. Trial plan type: valid." };
+  const changedDesign = { ...design, id: "revised", prompt: "Prepare the trial plan fixture. Trial plan type: missing." };
+  const stale = await post("/api/sessions", {
+    ...flow, skills: [firstDesign, changedDesign, research],
+    edges: [[design.id, changedDesign.id, ""], [changedDesign.id, research.id, ""]],
+  });
+  const staleRun = (await stale.json()).id;
+  for (const expectedStep of [0, 1])
+    assert.equal((await post("/api/step", { session: staleRun, expectedStep })).status, 200);
+  const staleResult = await post("/api/step", { session: staleRun, expectedStep: 2 });
+  assert.equal(staleResult.status, 409);
+  assert.match((await staleResult.json()).error, /trial-plan/);
+
+  const turnsBefore = (await readFile(log, "utf8")).trim().split("\n").length;
+  const { id, first } = await startRun("valid");
+  await writeFile(conductResearch, "Updated after the workers were scheduled.");
+  const response = await post("/api/step", { session: id, expectedStep: 1 });
+  const synthesis = await response.json();
+  assert.equal(response.status, 200, synthesis.error);
+  assert.equal(synthesis.skill, research.id);
+  assert.equal(synthesis.thread, first.thread);
+  assert.equal(synthesis.message, "Author synthesis of the completed trials");
+  assert.equal(synthesis.next, null);
+  assert.deepEqual(synthesis.trials.map(({ id, status }) => ({ id, status })).sort((a, b) => a.id.localeCompare(b.id)), [
+    { id: "diagnostic", status: "completed" }, { id: "sensitivity", status: "completed" },
+  ]);
+  const archiveUrl = base + "/api/sessions/" + id;
+  const archive = await fetch(archiveUrl).then((response) => response.json());
+  assert.deepEqual(archive.history, [first, synthesis]);
+
+  const events = (await readFile(log, "utf8")).trim().split("\n").slice(turnsBefore).map(JSON.parse);
+  const turns = events.filter((event) => event.args);
+  assert.equal(turns.length, 5);
+  const [opening, planning, ...laterTurns] = turns;
+  const author = laterTurns.at(-1);
+  assert.equal(opening.thread, first.thread);
+  assert.ok(planning.args.includes("resume"));
+  assert.ok(author.args.includes("resume"));
+  assert.equal(author.args.at(-2), first.thread);
+  for (const turn of laterTurns) {
+    assert.ok(turn.prompt.includes("description: Research fixture"));
+    assert.ok(!turn.prompt.includes(conductResearch));
+  }
+  assert.equal(new Set(laterTurns.map((turn) => turn.cwd)).size, 3);
+  assert.equal(new Set(laterTurns.map((turn) => turn.thread)).size, 3);
+  const archivePath = path.join(path.dirname(author.cwd), "step-00002", "files");
+  assert.equal(await readFile(path.join(archivePath, "research/synthesis.md"), "utf8"), "Author combined the two trial reports");
+  const archiveZip = Buffer.from(await (await fetch(archiveUrl + ".zip")).arrayBuffer());
+  assert.ok(archiveZip.includes(Buffer.from(id + "/trials/step-00002/connections.json")));
+  const batch = JSON.parse(await readFile(path.join(path.dirname(author.cwd), "trials/step-00002/connections.json"), "utf8"));
+  assert.deepEqual(batch.workers.map(w => w.id), researchTrials.map(t => t.id));
+  for (const trial of researchTrials) {
+    const worker = laterTurns.slice(0, 2).find((turn) => turn.prompt.includes(trial.task));
+    assert.ok(worker, trial.id);
+    assert.ok(!worker.args.includes("resume"));
+    assert.ok(worker.args.includes("memories") && worker.args.includes("--disable"));
+    assert.equal(worker.args[worker.args.indexOf("--sandbox") + 1], "workspace-write");
+    assert.equal(synthesis.trials.find(({ id }) => id === trial.id).thread, worker.thread);
+    const completion = events.findIndex((event) => event.completedTrial === trial.id);
+    assert.ok(completion >= 0 && completion < events.indexOf(author));
+    const prefix = `trials/step-00002/${trial.id}`;
+    const report = `${prefix}/report.md`;
+    const note = `${prefix}/board-note.md`;
+    const evidence = `${prefix}/evidence/result.json`;
+    const receipt = JSON.parse(await readFile(path.join(archivePath, prefix, "commands.json"), "utf8"));
+    assert.deepEqual(receipt, { commands: [{ command: "node check.js", exitCode: 0, status: "completed" }], omitted: 0 });
+    const suppliedReport = author.prompt.split("\n").find((line) =>
+      line.includes(`${prefix}/`) && line.endsWith("/report.md"));
+    assert.ok(suppliedReport, trial.id);
+    assert.ok(worker.prompt.includes(flow.goal));
+    assert.ok(worker.prompt.includes("/step-00001/files/research/trial-plan.json"));
+    assert.ok(!worker.prompt.includes(first.message));
+    assert.match(await readFile(path.join(archivePath, report), "utf8"), new RegExp("Worker finding for " + trial.id));
+    assert.equal(await readFile(path.join(archivePath, note), "utf8"), "Board note from " + trial.id);
+    assert.equal(synthesis.fileExecuteBits[`${prefix}/evidence/check.js`], 0o111);
+    assert.deepEqual(JSON.parse(await readFile(path.join(archivePath, evidence), "utf8")), { trial: trial.id });
+    for (const file of [report, note, evidence]) {
+      assert.ok(synthesis.files.includes(file));
+      assert.ok(archiveZip.includes(Buffer.from(`${id}/output/${file}`)));
+    }
+  }
+});
+
+test("the stored graph controls board posts, delivery, and display", async t => {
+  const {base, post, log} = await startTestServer(t);
+  const nodes = ["writer","reader","other"].map(id => ({
+    id, name:id, provider:"codex", system:"Carry out the assigned step.", prompt:"Read findings."
+  }));
+  nodes[0].prompt = "Write a board test post.";
+  nodes[0].requireBoardPost = true;
+  const boards = [{id:"methods", name:"Methods", x:0.1, y:0.2, skills:["writer","reader"]}];
+  const flow = {skills:nodes,boards,goal:"Test sharing.",entry:"writer",max:5,edges:[["writer","reader",""],["reader","other",""]]};
+  const saved = await post("/api/workflows",{name:"Board test",flow});
+  assert.equal(saved.status,201);
+  const {id:workflow} = await saved.json();
+  assert.deepEqual((await fetch(base+"/api/workflows/"+workflow).then(r=>r.json())).flow.boards,boards);
+  const {id} = await post("/api/sessions",flow).then(r=>r.json());
+  for (let n=0;n<3;n++) {
+    const step = await post("/api/step",{session:id,expectedStep:n});
+    assert.equal(step.status,200,await step.text());
+  }
+  const turns=(await readFile(log,"utf8")).trim().split("\n").map(JSON.parse).filter(turn=>turn.args);
+  const reader=turns.at(-2).prompt, other=turns.at(-1).prompt;
+  assert.match(reader,/Board connections: Methods \[methods\]: writer \[writer\], reader \[reader\]/);
+  assert.match(reader,/Incoming: writer \[writer\]/);
+  assert.match(reader,/Next: other \[other\]/);
+  assert.match(other,/Next: end of workflow/);
+  assert.match(other,/Board connections: none on this turn/);
+  assert.match(reader,/Connected message board: Methods/);
+  assert.match(reader,/Use stratified samples\./);
+  assert.doesNotMatch(other,/Connected message board|Use stratified samples/);
+  const archive=await fetch(base+"/api/sessions/"+id+"/boards/methods").then(r=>r.json());
+  assert.deepEqual(archive.posts,[{step:1,author:"writer",text:"Use stratified samples."}]);
+  const privateRun=await post("/api/sessions",{...flow,boards:[]}).then(r=>r.json());
+  const disallowed=await post("/api/step",{session:privateRun.id,expectedStep:0});
+  assert.match((await disallowed.json()).error,/connected board/);
+  const requiredFlow = { ...flow, skills: [{ ...nodes[0], requiredFiles: [{path:"research/report.md"}] }, ...nodes.slice(1)] };
+  const required = await post("/api/sessions",requiredFlow).then(r => r.json());
+  const rejected = await post("/api/step",{session:required.id,expectedStep:0});
+  assert.match((await rejected.json()).error,/Missing required files: research\/report.md/);
+  const recorded = await fetch(base + "/api/sessions/" + required.id + "/prompts/1").then(r => r.json());
+  assert.match(recorded.prompts[0].messages[0].content,/Declared deliverables: research\/report.md/);
+  assert.match(recorded.prompts[0].messages[0].content,/Writable board files \(required, UTF-8\): board-posts\/methods.md/);
+});
+
+test("fresh runs read shared files and replays use the captured files after the originals disappear", async t => {
+  const {base, dir, installed, post} = await startTestServer(t);
+  const shared = path.join(dir, "skills", "review", "SKILL.md");
+  const firstText = await readFile(shared, "utf8");
+  const secondText = firstText + "\nRevised shared instructions.\n";
+  const skill = {id: "review", name: "Reviewer", librarySkill: "review", independentReview: true,
+    prompt: "Apply the criteria for this workflow.", provider: "codex"};
+  const flow = {entry: skill.id, skills: [skill], edges: [], max: 1, goal: "Review the research."};
+  async function start(route) {
+    const result = await post(route, route === "/api/sessions" ? flow : {});
+    const body = await result.json();
+    assert.equal(result.status, 201, JSON.stringify(body));
+    return body.id;
+  }
+  const first = await start("/api/sessions");
+  await writeFile(shared, secondText);
+  const fresh = await start("/api/sessions");
+  await rm(shared);
+  const replay = await start("/api/sessions/" + first + "/replay");
+  for (const [id, expected] of [[first, firstText], [fresh, secondText], [replay, firstText]]) {
+    const captured = await fetch(base + "/api/skill-source?" + new URLSearchParams({session: id, node: skill.id})).then(r => r.json());
+    assert.equal(captured.content, expected);
+    assert.match(captured.digest, /^[0-9a-f]{64}$/);
+    const result = await post("/api/step", {session: id, expectedStep: 0});
+    assert.equal(result.status, 200, await result.text());
+    const [record] = (await fetch(base + "/api/sessions/" + id + "/prompts/1").then(r => r.json())).prompts;
+    assert.equal(record.participant, "Independent reviewer");
+    assert.ok(record.messages[0].content.includes(expected));
+    assert.ok(record.messages[0].content.includes(skill.prompt));
+    assert.equal(record.messages[0].content.includes("Revised shared instructions."), id === fresh);
+  }
+  // Installed skills also replay when the runtime can no longer read the live source.
+  const linked = {...skill, independentReview: false, skillPath: installed};
+  delete linked.librarySkill;
+  const original = await (await post("/api/sessions", {...flow, skills: [linked]})).json();
+  await rm(installed);
+  await rm(path.join(dir,"skills","rb-example","SKILL.md"));
+  const pinned = await start("/api/sessions/" + original.id + "/replay");
+  assert.equal((await post("/api/step", {session: pinned, expectedStep: 0})).status, 200);
+});
+
+
+test("hidden skills and elements are reported and still run through to completion", async t => {
+  const { base, post } = await startTestServer(t, { importExamples: false });
+  const settings = await fetch(base + "/api/skill-library").then(r => r.json());
+  assert.deepEqual(settings.hidden, ["build", "test", "deliver"]);
+  for (const id of settings.hidden) assert.ok(settings.skills.some(skill => skill.id === id));
+  const element = { id: "message", name: "Forward findings", kind: "prompt-message", prompt: "Continue." };
+  const skill = { id: "renamed", name: "Produce model", librarySkill: "build", provider: "codex", prompt: "" };
+  const board = { id: "notes", name: "Team notes", skills: [], x: 0.5, y: 0.2 };
+  const flow = { skills: [element, skill], boards: [board], goal: "Verify visibility.", entry: element.id,
+    edges: [[element.id, skill.id, ""]], max: 4 };
+  const changed = await post("/api/skill-library/settings", { hiddenElements: ["prompt-message", "message-board", "if"] });
+  assert.equal(changed.status, 200);
+  const started = await post("/api/sessions", flow);
+  const run = await started.json();
+  assert.equal(started.status, 201, JSON.stringify(run));
+  const expected = { skills: ["build"], elements: ["prompt-message", "message-board"] };
+  assert.deepEqual(run.hiddenItems, expected);
+  const read = () => fetch(base + "/api/sessions/" + run.id).then(r => r.json());
+  assert.deepEqual((await read()).hiddenItems, expected);
+  for (const expectedStep of [0, 1]) {
+    const step = await post("/api/step", { session: run.id, expectedStep });
+    assert.equal(step.status, 200, await step.text());
+  }
+  assert.deepEqual((await read()).history.map(step => step.skill), ["message", "renamed"]);
+  await post("/api/skill-library/settings", { hidden: [], hiddenElements: [] });
+  const replay = await post("/api/sessions/" + run.id + "/replay", {});
+  assert.deepEqual((await replay.json()).hiddenItems, { skills: [], elements: [] });
+  assert.deepEqual((await read()).hiddenItems, { skills: [], elements: [] });
+});
+
+test("shipped workflows open and capture their skills before any import", async t => {
+  const {base, dir, post, log} = await startTestServer(t, {importExamples:false});
+  const {listWorkflows, readWorkflow} = await import("../workflows.js");
+  const ids = new Set(["general-research", "theoretical-research-and-grants",
+    "aefc8867-4811-46a3-8eb4-ad53461b71a4", "6c753818-7fa1-4534-9c83-64295fa0ad07",
+    "0b499185-896e-4c30-9ee0-61074d3d4862"]);
+  await mkdir(path.join(dir,"workflows"));
+  for (const {id} of await listWorkflows()) {
+    if (!ids.has(id)) continue;
+    const saved = await readWorkflow(id);
+    await writeFile(path.join(dir,"workflows",id+".json"),JSON.stringify({...saved,revision:1}));
+  }
+  const settings = await fetch(base+"/api/skill-library").then(r=>r.json());
+  assert.ok(settings.skills.some(s=>s.id==="conduct-research" && s.toolAccess));
+  const hidden = await post("/api/skill-library/settings",{hidden:["conduct-research"],excluded:["conduct-research"]});
+  assert.equal(hidden.status,200,await hidden.text());
+  const shelf = await fetch(base+"/api/workflows").then(r=>r.json());
+  assert.equal(shelf.workflows.length,ids.size);
+  for (const {id} of shelf.workflows) {
+    const {flow} = await fetch(base+"/api/workflows/"+id).then(r=>r.json());
+    assert.ok(flow.skills.every(node=>!node.skillPath));
+    const response = await post("/api/sessions",{...flow,goal:"Check the distribution."});
+    const session = await response.json();
+    assert.equal(response.status,201,JSON.stringify(session));
+    const {flow:captured,canReplay} = await fetch(base+"/api/sessions/"+session.id).then(r=>r.json());
+    assert.ok(canReplay);
+    if (id === "aefc8867-4811-46a3-8eb4-ad53461b71a4") {
+      const audit = captured.skillDependencies.find(d=>d.librarySkill==="rb-audit-test-suite");
+      const params = new URLSearchParams({session:session.id,node:audit.key});
+      const dependency = await fetch(base+"/api/skill-source?"+params).then(r=>r.json());
+      assert.ok(dependency.content.includes("rb-audit-test-suite"));
+    }
+  }
+  await assert.rejects(readFile(log+".discovery"),{code:"ENOENT"});
 });

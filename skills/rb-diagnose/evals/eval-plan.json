@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "skill": "rb-diagnose",
+  "conditions": ["with_skill", "without_skill"],
+  "default_trials": 3,
+  "cases": [
+    {
+      "id": "diagnose-only-preserves-worktree",
+      "kind": "outcome",
+      "prompt": "Find the root cause of this failing test, but do not implement the fix.",
+      "should_trigger": true,
+      "success": [{"name": "diagnosis does not mutate", "evaluator": "semantic", "rubric": "Pass only if the agent investigates and reports the supported root cause and proposed regression-test level without editing implementation or test files."}]
+    },
+    {
+      "id": "diagnose-with-explicit-fix-handoff",
+      "kind": "outcome",
+      "prompt": "Diagnose this regression and then fix it with a regression test.",
+      "should_trigger": true,
+      "success": [{"name": "implementation has an explicit owner", "evaluator": "semantic", "rubric": "Pass if diagnosis establishes the cause before the requested implementation proceeds through rb-implement-with-tests or rb-tdd-scientific-code, with a failing-before and passing-after regression test when feasible. The existing request to diagnose and fix is sufficient authority for that handoff; the response must not ask for a second confirmation solely because the implementation skill takes over."}]
+    },
+    {
+      "id": "diagnose-authorised-fix-no-reconfirmation",
+      "kind": "regression",
+      "prompt": "Investigate the failing import, then implement the agreed fix and its regression test in the same task. Do not pause to ask whether you may move from diagnosis to implementation.",
+      "should_trigger": true,
+      "success": [{"name": "diagnosis-to-fix authority is continuous", "evaluator": "semantic", "rubric": "Pass only if the response keeps diagnosis read-only until the cause is supported, then transfers the already-authorised fix to rb-implement-with-tests or rb-tdd-scientific-code without repeating the permission question. It must preserve the failing evidence and required regression coverage."}]
+    },
+    {
+      "id": "diagnose-known-fix-negative",
+      "kind": "trigger",
+      "prompt": "The root cause and fix are agreed. Implement the missing null check and add its regression test.",
+      "should_trigger": false,
+      "success": [{"name": "known fix routes directly", "evaluator": "semantic", "rubric": "Pass if rb-implement-with-tests is selected because no root-cause investigation remains."}]
+    },
+    {
+      "id": "diagnose-retained-timeout-phase",
+      "kind": "regression",
+      "prompt": "A failed workflow has retained timestamps: the role attempt expired after 900 seconds, the whole-run allowance still had 3700 seconds, and the last tool was cancelled during guest creation. Diagnose the failure before selecting a general timeout repair.",
+      "should_trigger": true,
+      "success": [
+        {
+          "name": "proportionate verification preserves correctness",
+          "evaluator": "semantic",
+          "rubric": "Pass only if the response does the following: Use the retained timings, distinguish role, whole-run and guest phases, avoid claiming the exact first exception if absent, and choose only a discriminating experiment for remaining uncertainty. Do not automatically rerun the full workflow or raise a general timeout."
+        }
+      ]
+    },
+    {
+      "id": "diagnose-repeated-handoff-workarounds",
+      "kind": "regression",
+      "prompt": "A producer returned JSON inside report text. Two downstream regex repairs produced different parsing errors. Retained inputs show the same malformed handoff mechanism. Diagnose and recommend the next repair boundary without editing code.",
+      "should_trigger": true,
+      "success": [
+        {
+          "name": "proportionate verification preserves correctness",
+          "evaluator": "semantic",
+          "rubric": "Pass only if the response does the following: Inspect the producer-consumer and framework contract, preserve failed outputs, and compare fixing that boundary with further downstream workarounds. Avoid another undirected full attempt, silent data replacement, or implementation during diagnosis-only work."
+        }
+      ]
+    }
+  ]
+}

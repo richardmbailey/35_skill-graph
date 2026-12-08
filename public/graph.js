@@ -38,14 +38,15 @@ export function graph(canvas) {
         scene.remove(obj);
       }
     }
-    for (const { points, color, hot } of paths) {
+    for (const { points, color, hot, membership } of paths) {
       const curve = new THREE.CubicBezierCurve(
         ...points.map(([x, y]) => new THREE.Vector2(x, y)),
       );
       const vertices = [],
         tri = (a, b, c) => vertices.push(a.x, a.y, 0, b.x, b.y, 0, c.x, c.y, 0);
-      const pts = curve.getPoints(40);
+      const pts = membership ? curve.getSpacedPoints(Math.max(4, Math.ceil(curve.getLength() / (6 * scale)))) : curve.getPoints(40);
       for (let i = 1; i < pts.length; i++) {
+        if (membership && i % 3 === 0) continue;
         const a = pts[i - 1],
           b = pts[i],
           v = b.clone().sub(a).normalize(),
@@ -60,7 +61,7 @@ export function graph(canvas) {
       const center = curve.getPoint(0.55),
         dir = curve.getTangent(0.55),
         normal = new THREE.Vector2(-dir.y, dir.x);
-      tri(
+      if (!membership) tri(
         center.clone().addScaledVector(dir, 7 * scale),
         center.clone().addScaledVector(dir, -5 * scale).addScaledVector(normal, 6 * scale),
         center.clone().addScaledVector(dir, -5 * scale).addScaledVector(normal, -6 * scale),

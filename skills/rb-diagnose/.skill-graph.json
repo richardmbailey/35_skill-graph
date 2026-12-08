@@ -1,0 +1,7 @@
+{
+  "toolAccess": true,
+  "dependencies": [
+    "rb-multi-agent-systems",
+    "rb-working-diary"
+  ]
+}

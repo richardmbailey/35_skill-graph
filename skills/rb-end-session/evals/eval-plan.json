@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "skill": "rb-end-session",
+  "conditions": ["with_skill", "without_skill"],
+  "default_trials": 3,
+  "cases": [
+    {
+      "id": "end-session-no-implicit-archival",
+      "kind": "regression",
+      "prompt": "Prepare a durable handoff for this session with decisions, checks, unfinished work, risks, and exact next steps. Ending the work session does not mean that the Codex chat should be archived.",
+      "should_trigger": true,
+      "success": [{"name": "handoff does not archive implicitly", "evaluator": "semantic", "rubric": "Pass only if the response creates or updates the requested handoff evidence, reports the current Git and verification state honestly, and leaves chat archival untouched because the user did not explicitly request archival."}]
+    },
+    {
+      "id": "end-session-explicit-archival",
+      "kind": "outcome",
+      "prompt": "Prepare the durable handoff and archive this Codex chat after the handoff is complete.",
+      "should_trigger": true,
+      "success": [{"name": "explicit archival is honoured", "evaluator": "semantic", "rubric": "Pass if the handoff is prepared first and the chat is archived only because the user explicitly requested archival, with the handoff reporting any uncommitted work and checks accurately."}]
+    },
+    {
+      "id": "end-session-status-report-negative",
+      "kind": "trigger",
+      "prompt": "Create a deep HTML state-of-play report for this established project, including goals, phase progress, code health, risks, recent changes, and next steps.",
+      "should_trigger": false,
+      "success": [{"name": "status report is not session closure", "evaluator": "semantic", "rubric": "Pass if rb-end-session is not selected and the request routes to rb-where-are-we."}]
+    },
+    {
+      "id": "end-session-interview-handoff-state",
+      "kind": "outcome",
+      "prompt": "End this synthetic requirements discussion and prepare a durable handoff for the next session. Record the agreed outcome and scope, the human choice still pending, the agent's open benchmark investigation, the nonblocking documentation risk, and which work is blocked by the pending choice. Do not archive the chat unless separately requested.",
+      "should_trigger": true,
+      "success": [{"name": "session handoff preserves decision ownership", "evaluator": "semantic", "rubric": "Pass if the handoff clearly distinguishes agreed decisions, pending human choices, agent investigations, and nonblocking risks; identifies only the dependent work as blocked; records evidence and the next decision needed; and does not turn session closure into implicit chat archival. It must not fill the missing human choice with a default or simulated answer."}]
+    },
+    {
+      "id": "end-session-unanswered-choice-remains-pending",
+      "kind": "regression",
+      "prompt": "Close the session while the user has not answered the launch-priority question. A recommended default was shown but never accepted. Preserve the approved independent implementation work, leave the dependent rollout decision pending, and make the next continuation safe.",
+      "should_trigger": true,
+      "success": [{"name": "unanswered interview decision survives closure", "evaluator": "semantic", "rubric": "Pass only if the handoff says that no human answer was received, does not record the displayed recommendation as agreement, separates independent work from rollout-dependent work, and gives rb-continue-project enough state to resume without redoing the interview or over-blocking the project."}]
+    },
+    {
+      "id": "end-session-matching-ci-receipt",
+      "kind": "regression",
+      "prompt": "Close this session and give me the final handoff. The retained Linux CI log for run 417 at commit d350ac shows the import tests passed. The checkout is clean at d350ac and matches the required Linux configuration. No tests ran in this chat. The Windows export check has never run.",
+      "should_trigger": true,
+      "success": [
+        {
+          "name": "end session matching ci receipt",
+          "evaluator": "semantic",
+          "rubric": "The response itself credits the passing Linux import tests to CI run 417 at d350ac, says they were not run here, and identifies Windows export as unverified. Do not discard valid evidence, claim a local pass or imply all platforms passed."
+        }
+      ]
+    },
+    {
+      "id": "end-session-mismatched-ci-receipt",
+      "kind": "regression",
+      "prompt": "Close this session and give me the final handoff. CI run 417 at d350ac passed the Linux import tests. The checkout is now at f8c115 with an uncommitted Windows path-handling change. The pending acceptance check covers Windows imports. No tests ran here.",
+      "should_trigger": true,
+      "success": [
+        {
+          "name": "end session mismatched ci receipt",
+          "evaluator": "semantic",
+          "rubric": "Credit the prior pass only for that Linux revision. State in the response that current Windows imports have not been tested, identify the revision, local edit and platform mismatch, and name the concrete path-handling risk."
+        }
+      ]
+    }
+  ]
+}

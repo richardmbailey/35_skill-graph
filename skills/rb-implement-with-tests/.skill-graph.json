@@ -1,0 +1,7 @@
+{
+  "toolAccess": true,
+  "dependencies": [
+    "rb-review-pr-or-diff",
+    "rb-working-diary"
+  ]
+}

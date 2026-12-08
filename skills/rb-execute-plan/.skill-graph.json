@@ -1,0 +1,8 @@
+{
+  "toolAccess": true,
+  "dependencies": [
+    "rb-implement-with-tests",
+    "rb-multi-agent-systems",
+    "rb-working-diary"
+  ]
+}

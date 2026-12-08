@@ -77,10 +77,14 @@ export function apiBase(address) {
   return url.href;
 }
 
+export function usesSkillTools(skill) {
+  return skill?.usesTools === true || Boolean(skill?.skillPath);
+}
+
 export function sessionSkill(skill, defaults) {
   if (isControlBlock(skill)) return skill;
   const choice = skill.providerMode === "custom" ? skill : defaults;
-  const provider = skillProvider(choice.provider ?? "codex", Boolean(skill.skillPath));
+  const provider = skillProvider(choice.provider ?? "codex", usesSkillTools(skill));
   if (provider === "codex-local") return {
     ...skill,
     provider,
@@ -91,7 +95,7 @@ export function sessionSkill(skill, defaults) {
     model: skill.model || defaults.codexModel || undefined,
     reasoningEffort: skill.reasoningEffort || defaults.reasoningEffort || undefined,
   } : {};
-  if (skill.skillPath) return { ...skill, provider, ...codex };
+  if (usesSkillTools(skill)) return { ...skill, provider, ...codex };
   return {
     ...skill,
     provider,

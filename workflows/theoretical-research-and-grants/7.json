@@ -1,0 +1,449 @@
+{
+  "name": "Theoretical research and grant writing",
+  "flow": {
+    "skills": [
+      {
+        "id": "choose",
+        "name": "Choose your starting point",
+        "x": 0,
+        "y": 0.48,
+        "prompt": "Start with a theoretical question or with a grant brief. For both, start with theory. In the Initial prompt or your response, give the question, closest work and intended contribution, or the funding call text and your project notes. You can also give readable local file paths.",
+        "kind": "human-review",
+        "color": "#c7e1ee",
+        "responseMode": "optional"
+      },
+      {
+        "id": "prior-art",
+        "name": "Assess the research question",
+        "x": 0.3304754885386483,
+        "y": 0.07391430645042894,
+        "prompt": "Use the stated contribution type. Inspect the closest primary results and record what they establish and which sources were accessible. Return theory/question.md with the question, nearest work, source locations and gate decision. Use proceed when the question is ready for theory, clarify when narrowing or missing sources need the researcher, and stop when the premise fails. Give the reason in the message, including the precise missing input if any.",
+        "type": 6,
+        "provider": "codex",
+        "color": "#d4e4df",
+        "creativity": 60,
+        "librarySkill": "rb-research-question-gate",
+        "usesTools": true
+      },
+      {
+        "id": "question-decision",
+        "name": "Is the question ready?",
+        "x": 0.7325582300621895,
+        "y": 0.3173584521433155,
+        "prompt": "",
+        "kind": "if",
+        "outcomeSource": "skill",
+        "color": "#f8df92"
+      },
+      {
+        "id": "question-input",
+        "name": "Reframe the question",
+        "x": 0.7864171408919628,
+        "y": -0.25738235621446653,
+        "prompt": "Provide the missing source or describe the narrower question in your response to reassess it. You can also finish with the evidence available.",
+        "kind": "human-review",
+        "color": "#c7e1ee",
+        "responseMode": "optional"
+      },
+      {
+        "id": "claim",
+        "name": "Formulate the claim",
+        "x": 1.114320416303806,
+        "y": -0.09436296656745116,
+        "prompt": "Use the latest gate decision and researcher feedback. Return theory/claim.md.",
+        "type": 6,
+        "provider": "codex",
+        "readWorkspace": true,
+        "creativity": 60,
+        "color": "#d4e4df",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": "",
+        "requiredFiles": [
+          {
+            "path": "theory/claim.md"
+          }
+        ],
+        "librarySkill": "formulate-theory-claim"
+      },
+      {
+        "id": "proof",
+        "name": "Develop the argument",
+        "x": 1.4059699409316346,
+        "y": -0.24072845101251553,
+        "prompt": "Return theory/argument.md, including the exact statement you attempted. Preserve useful negative results.",
+        "type": 6,
+        "provider": "codex",
+        "readWorkspace": true,
+        "creativity": 60,
+        "color": "#d4e4df",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": "",
+        "requiredFiles": [
+          {
+            "path": "theory/argument.md"
+          }
+        ],
+        "librarySkill": "develop-proof"
+      },
+      {
+        "id": "proof-check",
+        "name": "Challenge the argument",
+        "x": 1.75,
+        "y": 0,
+        "prompt": "Read the latest statement and derivation. Return theory/review.md. In the message show the strongest surviving result, the decisive check, and any gaps so the researcher can choose the next step.",
+        "type": 6,
+        "provider": "codex",
+        "readWorkspace": true,
+        "creativity": 60,
+        "color": "#d4e4df",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": "",
+        "requiredFiles": [
+          {
+            "path": "theory/review.md"
+          }
+        ],
+        "librarySkill": "check-theory-argument"
+      },
+      {
+        "id": "research-review",
+        "name": "Review the research result",
+        "x": 2.0824821417871235,
+        "y": 0.34137946162993144,
+        "prompt": "Read the verdict and choose whether to finish, revise the claim, or use it in a grant. For a revision, identify the issue. To start a grant, supply the call text or a readable source, or request a generic concept note.",
+        "kind": "human-review",
+        "color": "#c7e1ee",
+        "responseMode": "optional"
+      },
+      {
+        "id": "research-note",
+        "name": "Deliver the research note",
+        "x": 2.4499980986577676,
+        "y": -0.00038794218490038743,
+        "prompt": "Return research-note.md with the reviewed statement, derivation or counterexample, closest prior work, source locations, review verdict, limitations and next question.",
+        "type": 6,
+        "provider": "codex",
+        "readWorkspace": true,
+        "creativity": 60,
+        "color": "#d4e4df",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": "",
+        "requiredFiles": [
+          {
+            "path": "research-note.md"
+          }
+        ],
+        "librarySkill": "deliver-research-note"
+      },
+      {
+        "id": "call",
+        "name": "Assess the funding call",
+        "x": 1.1540632681798337,
+        "y": 0.6624356342333767,
+        "prompt": "Use the supplied official text or readable local files. If a URL alone cannot be inspected, request the call text. If coming from research review, carry across the exact verdict on each claim. Return grant/call-assessment.md. Return fit when there is enough evidence to plan the requested assistance, clarify for a material unknown, and stop for a decisive mismatch or a restriction that rules out the requested assistance. An explicitly requested generic concept note can proceed as provisional.",
+        "type": 6,
+        "provider": "codex",
+        "readWorkspace": true,
+        "creativity": 60,
+        "color": "#d4e4df",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": "",
+        "requiredFiles": [
+          {
+            "path": "grant/call-assessment.md"
+          }
+        ],
+        "librarySkill": "assess-funding-call"
+      },
+      {
+        "id": "call-decision",
+        "name": "Does the call fit?",
+        "x": 0.7014597930191162,
+        "y": 0.8515006937982018,
+        "prompt": "",
+        "kind": "if",
+        "outcomeSource": "skill",
+        "color": "#f8df92"
+      },
+      {
+        "id": "call-input",
+        "name": "Clarify the funding brief",
+        "x": 0.7535838177996869,
+        "y": 1.356849096523195,
+        "prompt": "Supply the missing call text, eligibility fact or institutional information. You may request a generic concept note or finish with the current assessment.",
+        "kind": "human-review",
+        "color": "#c7e1ee",
+        "responseMode": "optional"
+      },
+      {
+        "id": "work-plan",
+        "name": "Plan work and resources",
+        "x": 1.139121355184557,
+        "y": 1.3630687408177096,
+        "prompt": "Return grant/work-plan.md and grant/resources.md. Use confirmed or explicitly provisional figures. Carry forward the status of any theoretical claims.",
+        "type": 6,
+        "provider": "codex",
+        "readWorkspace": true,
+        "creativity": 60,
+        "color": "#d4e4df",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": "",
+        "requiredFiles": [
+          {
+            "path": "grant/work-plan.md"
+          },
+          {
+            "path": "grant/resources.md"
+          }
+        ],
+        "librarySkill": "plan-grant-work"
+      },
+      {
+        "id": "proposal",
+        "name": "Draft the application",
+        "x": 1.5963746657045434,
+        "y": 1.5033037877119577,
+        "prompt": "Return grant/application.md using the requested sections and grant/completion-list.md for missing inputs. Address prior panel or applicant feedback on revision.",
+        "type": 6,
+        "provider": "codex",
+        "readWorkspace": true,
+        "creativity": 60,
+        "color": "#d4e4df",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": "",
+        "requiredFiles": [
+          {
+            "path": "grant/application.md"
+          },
+          {
+            "path": "grant/completion-list.md"
+          }
+        ],
+        "librarySkill": "draft-grant-case"
+      },
+      {
+        "id": "panel",
+        "name": "Review against the call",
+        "x": 1.9170881800075472,
+        "y": 1.5013594478502912,
+        "prompt": "Return grant/panel-review.md. Summarise the strongest and weakest criteria, any compliance blockers and recommended changes in the message shown to the applicant.",
+        "type": 6,
+        "provider": "codex",
+        "readWorkspace": true,
+        "creativity": 60,
+        "color": "#d4e4df",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": "",
+        "requiredFiles": [
+          {
+            "path": "grant/panel-review.md"
+          }
+        ],
+        "librarySkill": "review-grant-case"
+      },
+      {
+        "id": "grant-review",
+        "name": "Review the grant draft",
+        "x": 2.1,
+        "y": 0.94,
+        "prompt": "Choose whether to keep the reviewed draft, revise its text, or change the work plan and costs. Describe the desired change when revising. The handoff will retain open items.",
+        "kind": "human-review",
+        "color": "#c7e1ee",
+        "responseMode": "optional"
+      },
+      {
+        "id": "grant-pack",
+        "name": "Deliver the grant draft",
+        "x": 2.4499980986577676,
+        "y": 0.9403392713566183,
+        "prompt": "Return grant/handoff.md naming the latest application, work plan, cost justification, panel assessment and outstanding actions. State which sections still need institutional checks or applicant input.",
+        "type": 6,
+        "provider": "codex",
+        "readWorkspace": true,
+        "creativity": 60,
+        "color": "#d4e4df",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": "",
+        "requiredFiles": [
+          {
+            "path": "grant/handoff.md"
+          }
+        ],
+        "librarySkill": "deliver-grant-draft"
+      },
+      {
+        "id": "decision-note",
+        "name": "Record the stopping decision",
+        "x": 0.3002393592465327,
+        "y": 0.6751411689907723,
+        "prompt": "Return decision-note.md. Include the decisive source or counterexample, what remains unknown and the specific change that would justify revisiting the question or call.",
+        "type": 6,
+        "provider": "codex",
+        "readWorkspace": true,
+        "creativity": 60,
+        "color": "#d4e4df",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": "",
+        "requiredFiles": [
+          {
+            "path": "decision-note.md"
+          }
+        ],
+        "librarySkill": "record-research-decision"
+      }
+    ],
+    "edges": [
+      [
+        "choose",
+        "prior-art",
+        "Investigate a theory question"
+      ],
+      [
+        "choose",
+        "call",
+        "Prepare a grant proposal"
+      ],
+      [
+        "prior-art",
+        "question-decision",
+        ""
+      ],
+      [
+        "question-decision",
+        "claim",
+        "proceed"
+      ],
+      [
+        "question-decision",
+        "question-input",
+        "clarify"
+      ],
+      [
+        "question-decision",
+        "decision-note",
+        "stop"
+      ],
+      [
+        "question-input",
+        "prior-art",
+        "Reassess with my input"
+      ],
+      [
+        "question-input",
+        "decision-note",
+        "Finish with current evidence"
+      ],
+      [
+        "claim",
+        "proof",
+        ""
+      ],
+      [
+        "proof",
+        "proof-check",
+        ""
+      ],
+      [
+        "proof-check",
+        "research-review",
+        ""
+      ],
+      [
+        "research-review",
+        "research-note",
+        "Finish the research note"
+      ],
+      [
+        "research-review",
+        "claim",
+        "Revise the claim or argument",
+        "rewrite"
+      ],
+      [
+        "research-review",
+        "call",
+        "Use this research in a grant"
+      ],
+      [
+        "call",
+        "call-decision",
+        ""
+      ],
+      [
+        "call-decision",
+        "work-plan",
+        "fit"
+      ],
+      [
+        "call-decision",
+        "call-input",
+        "clarify"
+      ],
+      [
+        "call-decision",
+        "decision-note",
+        "stop"
+      ],
+      [
+        "call-input",
+        "call",
+        "Reassess with my input"
+      ],
+      [
+        "call-input",
+        "decision-note",
+        "Finish with current evidence"
+      ],
+      [
+        "work-plan",
+        "proposal",
+        ""
+      ],
+      [
+        "proposal",
+        "panel",
+        ""
+      ],
+      [
+        "panel",
+        "grant-review",
+        ""
+      ],
+      [
+        "grant-review",
+        "grant-pack",
+        "Keep the reviewed draft"
+      ],
+      [
+        "grant-review",
+        "proposal",
+        "Revise application text",
+        "rewrite"
+      ],
+      [
+        "grant-review",
+        "work-plan",
+        "Revise work plan or costs",
+        "rewrite"
+      ]
+    ],
+    "entry": "choose",
+    "max": 100,
+    "initialPrompt": {
+      "x": -0.35,
+      "y": 0.48
+    },
+    "providerDefaults": {
+      "provider": "codex",
+      "localAddress": "http://127.0.0.1:1234/v1",
+      "localModel": "",
+      "codexModel": "gpt-6.2-sol",
+      "reasoningEffort": "high"
+    },
+    "runOptions": {
+      "pauseOnRepeat": true,
+      "browserPreflight": false
+    }
+  },
+  "revision": 7
+}

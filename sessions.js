@@ -1,3 +1,5 @@
+import { scanGraph, writeConnections } from "./run-connections.js";
+import { validArtifactPath } from "./public/output-requirements.js";
 import { constants } from "node:fs";
 import {
   appendFile,
@@ -19,19 +21,24 @@ import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import yazl from "yazl";
 import { archivedPromptFiles } from "./prompt-records.js";
+import { archivedSkillFiles, canReplaySkillSnapshots, skillSnapshotsVersion, writeSkillSnapshots } from "./skill-snapshots.js";
 
 const root = fileURLToPath(new URL("./sessions/", import.meta.url));
 const sessionPattern = /^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d\.\d{3}Z_[a-f0-9-]{36}$/;
 
-export async function createSession(flow) {
+export async function createSession(flow, sources = new Map(), replayFromDir) {
   await mkdir(root, { recursive: true });
   const id = new Date().toISOString().replaceAll(":", "-") + "_" + randomUUID();
-  const dir = path.join(root, id);
-  await mkdir(dir);
-  await writeFile(
-    path.join(dir, "workflow.json"),
-    JSON.stringify(flow, null, 2),
-  );
+  const staging = await mkdtemp(path.join(root, ".pending-session-"));
+  try {
+    const storedFlow = { ...flow, skillSnapshotsVersion };
+    storedFlow.skillSnapshotsDigest = await writeSkillSnapshots(staging, storedFlow, sources, replayFromDir);
+    await writeFile(path.join(staging, "workflow.json"), JSON.stringify(storedFlow, null, 2));
+    await writeConnections(path.join(staging, "connections.json"), scanGraph(flow));
+    await rename(staging, path.join(root, id));
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+  }
   return id;
 }
 export async function listSessions() {
@@ -46,27 +53,13 @@ export async function sessionDirectory(id) {
   if (typeof id !== "string" || !sessionPattern.test(id))
     throw new Error("Invalid session ID.");
   const dir = path.join(root, id);
-  if (!(await stat(dir)).isDirectory())
+  if (!(await lstat(dir)).isDirectory())
     throw new Error("Session folder is missing.");
   return dir;
 }
 
 function artifactPath(name) {
-  if (
-    typeof name !== "string" ||
-    !name.length ||
-    name.length > 400 ||
-    name
-      .split("/")
-      .some(
-        (s) =>
-          !s ||
-          s === "." ||
-          s === ".." ||
-          s.length > 140 ||
-          /[\\:*?"<>|\x00-\x1f]/.test(s),
-      )
-  ) {
+  if (!validArtifactPath(name)) {
     throw new Error("Codex returned an invalid artifact filename.");
   }
   return name;
@@ -94,10 +87,11 @@ async function workspaceExecuteBits(workspace, relative, size, readExpected) {
   }
 }
 
-export async function readRun(dir) {
-  const flow = JSON.parse(
+export async function readRun(dir, { checkReplay = true } = {}) {
+  const storedFlow = JSON.parse(
     await readFile(path.join(dir, "workflow.json"), "utf8"),
   );
+  const { skillSnapshotsVersion: _version, skillSnapshotsDigest: _digest, ...flow } = storedFlow;
   const folders = (await readdir(dir))
     .filter((s) => /^step-\d+$/.test(s))
     .sort();
@@ -106,7 +100,10 @@ export async function readRun(dir) {
       JSON.parse(await readFile(path.join(dir, folder, "step.json"), "utf8")),
     ),
   );
-  return { flow, history };
+  return {
+    flow, history,
+    ...(checkReplay && { canReplay: await canReplaySkillSnapshots(dir, storedFlow) }),
+  };
 }
 
 export async function readRunDiagnostics(dir) {
@@ -128,7 +125,7 @@ export function recordRunFailure(dir, number, error, category) {
   return appendFile(path.join(dir, "failures.jsonl"),
     JSON.stringify({ number, time: new Date().toISOString(), error, category }) + "\n");
 }
-export async function saveStep(dir, record, reply) {
+export async function saveStep(dir, record, reply, archivedExecuteBits = new Map()) {
   const name = "step-" + String(record.number).padStart(5, "0");
   const workspace = path.join(await realpath(dir), "workspace");
   const staging = await mkdtemp(path.join(dir, ".pending-"));
@@ -151,7 +148,7 @@ export async function saveStep(dir, record, reply) {
       const target = path.join(staging, "files", relative);
       await mkdir(path.dirname(target), { recursive: true });
       await writeFile(target, bytes, { flag: "wx" });
-      const bits = await workspaceExecuteBits(workspace, relative, bytes.length, () => bytes);
+      const bits = archivedExecuteBits.get(relative) ?? await workspaceExecuteBits(workspace, relative, bytes.length, () => bytes);
       if (bits) {
         await chmod(target, ((await stat(target)).mode & 0o666) | bits);
         executeBits.push([relative, bits]);
@@ -175,8 +172,9 @@ export async function saveStep(dir, record, reply) {
 }
 export async function downloadSession(id, res) {
   const dir = await sessionDirectory(id);
-  const { flow, history } = await readRun(dir);
+  const { flow, history } = await readRun(dir, { checkReplay: false });
   const { preflight, failures } = await readRunDiagnostics(dir);
+  const skillFiles = await archivedSkillFiles(dir);
   const workspace = path.join(await realpath(dir), "workspace");
   const steps = [];
   for (const step of history) {
@@ -197,6 +195,20 @@ export async function downloadSession(id, res) {
   const latest = new Map();
   const trace = ["# Skill-graph run", flow.goal];
   zip.addFile(path.join(dir, "workflow.json"), id + "/workflow.json");
+  for (const { name, directory, bytes, bits } of skillFiles) {
+    if (directory) zip.addEmptyDirectory(id + "/" + name);
+    else zip.addBuffer(bytes, id + "/" + name, { mode: 0o100444 | bits });
+  }
+  // Older archives may predate connection records.
+  const batches = await readdir(path.join(dir, "trials")).catch(error => {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  });
+  for (const relative of ["connections.json", ...batches.filter(b => /^step-\d+$/.test(b)).map(b => "trials/" + b + "/connections.json")]) {
+    const source = path.join(dir, relative);
+    const exists = await stat(source).catch(error => { if (error.code !== "ENOENT") throw error; });
+    if (exists?.isFile()) zip.addFile(source, id + "/" + relative);
+  }
   if (preflight) zip.addFile(path.join(dir, "preflight.json"), id + "/preflight.json");
   if (failures) zip.addFile(path.join(dir, "failures.jsonl"), id + "/failures.jsonl");
   for (const { step, folder, files } of steps) {

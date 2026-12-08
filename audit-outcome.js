@@ -1,12 +1,13 @@
 import { execFile } from "node:child_process";
 import { readFile, realpath, stat } from "node:fs/promises";
-import { homedir } from "node:os";
+import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
-const coordinators = [".agents", ".codex"].map((folder) =>
-  path.join(homedir(), folder, "skills", "rb-audit-test-suite", "scripts", "test_loop.py"));
+// The server verifies evidence with app-owned code. Importing a skill can only
+// change the commands an agent runs inside its workspace sandbox.
+const shippedCoordinator = fileURLToPath(new URL("./runtime/audit-coordinator.py", import.meta.url));
 
 export function validAuditFolder(folder) {
   return typeof folder === "string" && folder.length <= 240 &&
@@ -33,17 +34,10 @@ export async function readTestOutcome(workspace, folder, signal) {
     throw pause(`Could not read audit evidence from ${folder}/state.json.`);
   }
 
-  const candidates = process.env.SKILL_GRAPH_AUDIT_SCRIPT ? [process.env.SKILL_GRAPH_AUDIT_SCRIPT] : coordinators;
-  let coordinator;
-  for (const candidate of candidates) {
-    coordinator = await realpath(candidate).catch(() => null);
-    if (coordinator) break;
-  }
-  if (!coordinator) throw pause("The installed rb-audit-test-suite coordinator is unavailable.");
-
+  const coordinator = process.env.SKILL_GRAPH_AUDIT_SCRIPT || shippedCoordinator;
   let stdout, exitCode;
   try {
-    ({ stdout } = await run("python3", [coordinator, "status", "--state-dir", directory, "--require-verified"],
+    ({ stdout } = await run("python3", ["-I", coordinator, "status", "--state-dir", directory, "--require-verified"],
       { cwd: workspacePath, signal, timeout: 15000 }));
     exitCode = 0;
   } catch (error) {

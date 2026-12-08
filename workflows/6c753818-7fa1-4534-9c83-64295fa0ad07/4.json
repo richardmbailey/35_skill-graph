@@ -1,0 +1,552 @@
+{
+  "name": "General Research · Agreement benchmark · Board on",
+  "flow": {
+    "skills": [
+      {
+        "id": "question",
+        "name": "Question gate",
+        "x": 0.18,
+        "y": 0.05,
+        "color": "#d4e4df",
+        "type": 6,
+        "prompt": "Use the Initial prompt as the research brief. It can specify the question, intended contribution, sources or data paths, constraints, stopping criteria and desired deliverable. State reasonable assumptions and use available evidence to settle material ambiguities when possible. The workflow continues autonomously when the gate permits work within the brief. Apply the gate to the stated objective, including replication, application or explanation if that is what the brief asks for. Preserve material constraints and the original question. Use at most two clarification or reframing passes after the original question assessment, three batches of parallel investigation in the whole run, and two manuscript text revisions in the whole run. Honour any tighter limits in the original brief. Count past work from returned artifacts. When the next action would exhaust the budget before it can be completed and checked, choose the reporting route and record what evidence would change the conclusion. Return research/question.md with the original and current questions, closest primary sources with precise locations, actual source coverage, the contribution and falsifiers, and the gate verdict. Record the cumulative clarification and reframing count, including a feasibility-requested reframe once it returns here. Choose proceed when an unresolved question is ready for feasibility assessment. Choose solved when existing evidence answers the requested question and no further work is in scope. Choose clarify when you can resolve a specific ambiguity in another pass using available evidence or a documented assumption. Choose reframe when the closest evidence permits a specific, useful revised question within the brief. Explain what the next pass should do. Choose blocked for an essential gap, an incompatible premise, or exhausted framing passes.",
+        "skillPath": "/Users/richardbailey/GitHub/rb-skills/rb-research-question-gate/SKILL.md",
+        "creativity": 60,
+        "provider": "codex",
+        "model": "gpt-6.2-sol",
+        "reasoningEffort": "high",
+        "requiredFiles": [
+          {
+            "path": "research/question.md"
+          }
+        ]
+      },
+      {
+        "id": "question-outcome",
+        "name": "Question ready?",
+        "x": 0.47,
+        "y": 0.05,
+        "color": "#f8df92",
+        "kind": "if",
+        "outcomeSource": "skill",
+        "prompt": ""
+      },
+      {
+        "id": "clarify",
+        "name": "Clarify question",
+        "x": 0.15,
+        "y": -0.22,
+        "color": "#dbe5f7",
+        "kind": "prompt-message",
+        "prompt": "Resolve the specific ambiguity identified in the gate decision using accessible material or a stated, reversible assumption. Keep the original research aim and record this clarification pass."
+      },
+      {
+        "id": "reframe",
+        "name": "Reframe question",
+        "x": 0.47,
+        "y": -0.22,
+        "color": "#dbe5f7",
+        "kind": "prompt-message",
+        "prompt": "Use the specific reframe justified by the evidence and allowed by the original brief. Record the change, its effect on the contribution, and this framing pass. Reassess the revised question."
+      },
+      {
+        "id": "known-answer",
+        "name": "Known answer",
+        "x": 1.05,
+        "y": -0.22,
+        "color": "#dbe5f7",
+        "kind": "prompt-message",
+        "prompt": "Close with the existing answer, its source support and its relationship to the original question. Any unanswered part must remain visible."
+      },
+      {
+        "id": "feasibility",
+        "name": "Assess feasibility",
+        "x": 0.76,
+        "y": 0.05,
+        "color": "#d4e4df",
+        "type": 6,
+        "prompt": "Use the latest returned version of each named artifact in the run's archived step-*/files folders. The files array must contain the complete contents of all new or changed deliverables. Read research/question.md and verify critical dependencies where possible. Return research/feasibility.md with the required inputs, actual access or capability evidence, resources and time bounds, and the smallest credible investigation. Use feasible when meaningful work can run under recorded conditions, including a clearly scoped pilot or special case within the brief. Use reframe when a concrete scope change can resolve a specific feasibility failure inside the remaining framing allowance. Use blocked when the evidence, capability, authority or framing allowance needed to proceed is unavailable. Use at most two clarification or reframing passes after the original question assessment, three batches of parallel investigation in the whole run, and two manuscript text revisions in the whole run. Honour any tighter limits in the original brief. Count past work from returned artifacts. When the next action would exhaust the budget before it can be completed and checked, choose the reporting route and record what evidence would change the conclusion.",
+        "system": "State what the brief asks us to find out and what would count as an answer. Identify which parts concern description, prediction, explanation, or proof. A method that could answer one kind of question may leave another part open.\n\nInspect the available inputs and check the prerequisites that could change the decision. For existing data, check access, provenance, coverage, usable comparisons, and whether the data represent the quantities the question is about. For theory, check that the objects, assumptions, and conclusion can be stated precisely, then look for an immediate contradiction or a tractable case. For simulation, check that the model represents the proposed mechanism and that the relevant behaviour is observable within the available computation. When a quick inspection or pilot can resolve a material doubt, do it within the authorised scope and record what it establishes.\n\nCheck the closest available prior work against the proposed contribution. Identify the specific difference in question, assumptions, evidence, or setting. Record the scope of the search and any source that could not be inspected. A limited search can motivate the question, but it leaves novelty uncertain.\n\nReturn the question, the required evidence, the prerequisites you verified, and the main outstanding constraint. Decide whether to proceed, proceed with a specified narrower question, or stop because an essential prerequisite is unavailable. Describe what the narrower answer would establish and what it would leave open. Use the workflow's supplied outcomes when present. Continue with a defensible bounded scope when the brief allows it.",
+        "creativity": 60,
+        "provider": "codex",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": "",
+        "readWorkspace": true,
+        "model": "gpt-6.2-sol",
+        "reasoningEffort": "high",
+        "requiredFiles": [
+          {
+            "path": "research/feasibility.md"
+          }
+        ]
+      },
+      {
+        "id": "feasibility-outcome",
+        "name": "Study feasible?",
+        "x": 1.05,
+        "y": 0.05,
+        "color": "#f8df92",
+        "kind": "if",
+        "outcomeSource": "skill",
+        "prompt": ""
+      },
+      {
+        "id": "approaches",
+        "name": "Find approaches",
+        "x": 0.98,
+        "y": 0.39,
+        "color": "#d4e4df",
+        "type": 6,
+        "prompt": "Use the latest returned version of each named artifact in the run's archived step-*/files folders. The files array must contain the complete contents of all new or changed deliverables. Read research/question.md, research/feasibility.md and any later research/execution.md, research/challenge.md or research/manuscript-review.md relevant to the return route. Return research/approaches.md. Develop distinct credible approaches to the same question, identify the decisive check for each, and retain useful failed work. Consider experimental, data-driven, modelling and theoretical methods where they fit the question. Choose two or three complementary approaches where feasible, or justify a single approach. For a retry, use a materially different approach tied to the latest finding and remaining budget. Use at most two clarification or reframing passes after the original question assessment, three batches of parallel investigation in the whole run, and two manuscript text revisions in the whole run. Honour any tighter limits in the original brief. Count past work from returned artifacts. When the next action would exhaust the budget before it can be completed and checked, choose the reporting route and record what evidence would change the conclusion.",
+        "system": "Start from the question and the evidence needed to answer it. Identify plausible explanations or results that the investigation would need to tell apart. Use the brief, available inputs, and any feasibility findings. If prior findings are missing, establish the assumptions that most affect the choice.\n\nConsider genuinely different approaches when they could change the conclusion. An existing-data study might compare predictive performance, estimate an association, or test a prediction that distinguishes two mechanisms. A theoretical study might start with a direct derivation, reduce to a known result, or try to refute a universal claim with a small example. A modelling study might compare rival mechanisms under a shared observation model or check a simple case with a known solution. For each serious option, explain what outcome would favour one account over another and what assumptions make the comparison informative.\n\nCompare the options on the strength and scope of the answer, input quality and access, verification burden, and the time or computation available. Resolve a consequential uncertainty with a bounded check when possible. If only one approach is viable, explain the constraint and identify the strongest check or baseline it can support.\n\nWhen the brief calls for parallel trials, give each trial a distinct way to answer the question or expose a failure. State which material assumptions, data, or methods differ and what disagreement would teach us. Choose a common comparison that makes the findings interpretable together, and identify which assumptions, inputs, data partitions, or measures must be shared. If some trials are repetitions, state what variability or reproducibility they measure.\n\nReturn the selected approach, the reason it can answer the scoped question, a baseline or rival account, and the main assumptions. Give a fallback with a concrete trigger and describe how it would change the answer. When every feasible approach leaves an essential part of the question open, state what can still be learned and what evidence would be needed to go further.",
+        "creativity": 60,
+        "provider": "codex",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": "",
+        "readWorkspace": true,
+        "model": "gpt-6.2-sol",
+        "reasoningEffort": "high",
+        "requiredFiles": [
+          {
+            "path": "research/approaches.md"
+          }
+        ]
+      },
+      {
+        "id": "design",
+        "name": "Design trials",
+        "x": 0.76998185521395,
+        "y": 0.22806516715012484,
+        "color": "#d4e4df",
+        "type": 6,
+        "prompt": "Use the latest returned version of each named artifact in the run's archived step-*/files folders. The files array must contain the complete contents of all new or changed deliverables. Return research/design.md with the smallest credible design for each selected approach, decision criteria and safeguards. If a credible investigation remains feasible within scope and budget, choose ready and also return research/trial-plan.json with the exact structure {\"trials\":[{\"id\":\"short-lowercase-slug\",\"task\":\"Self-contained question, method, inputs and decisive check.\",\"requiredFiles\":[\"relative-evidence-file\"]}]}. Plan two or three distinct trials when justified and feasible, or one when the evidence or authorised budget only supports one. Assign unique lowercase IDs made of letters, digits and hyphens. Give every task enough detail to start from a private work folder, including relevant input paths, evidence and resource limits. On a return, address the scientific defect or new approach with a changed design and a fresh trial plan that avoids repeated failed work. Choose blocked for a concrete blocker that prevents a credible authorised design or when a new batch exceeds the remaining limit. For blocked, record the blocker and the evidence or capability that would resolve it in research/design.md. Use at most two clarification or reframing passes after the original question assessment, three batches of parallel investigation in the whole run, and two manuscript text revisions in the whole run. Honour any tighter limits in the original brief. Count past work from returned artifacts. When the next action would exhaust the budget before it can be completed and checked, choose the reporting route and record what evidence would change the conclusion. Use this approved pre-results protocol for the repeat. Return these exact three assignments unchanged in research/trial-plan.json. Use their settings when writing research/design.md.\n[{\"id\":\"algebra\",\"task\":\"Use the Initial prompt and the supplied research/design.md from the run inputs. Can agreement identify the better classifier under independent errors, and how often does the plug-in rule switch at equal accuracy? Y is fair and independent of joint correctness indicators U,V. Observations are iid. A accuracy is .75, B accuracy is q and t=P(U=1,V=1). Derive s=P(agreement) from correctness and invert the t=.75q relation using k/n. For n=64 and 256 derive integer cutoffs with ties favoring A, compute exact binomial upper tails at q=.75, and find the smallest cutoffs giving tails at most .05. Independently check the tails by a recurrence or exact arithmetic, verify guard minimality and justify monotonicity for the independent composite null. Distinguish independent errors, tie switching, and fresh regret. Save algebra.md with derivation, values and a reproducible calculation. Put a short provisional finding and a checked finding in your own report. Use only local computation, up to five minutes of processing. Log discrepancies and missing evidence. Keep provisional results independent until the batch finishes.\",\"requiredFiles\":[\"algebra.md\"]},{\"id\":\"simulation\",\"task\":\"Use the Initial prompt and the supplied research/design.md from the run inputs. For n=64 and 256 compare always A, the plug-in cutoff floor(5n/8)+1, the smallest cutoff with upper binomial tail at most .05 at s=.625, and one fitted cutoff per n. A has accuracy .75. In order the (q,t) settings are (.55,.75×.55), (.75,.75×.75), (.90,.75×.90), (.65,.55), (.85,.65). Count n independent uniforms below s=.25−q+2t for each episode. Use Python random.Random seeds 202612071 and 202612072 respectively for 2,000 calibration and 4,000 evaluation episodes per setting and n. Stream order is n=64 then 256, with cells in listed order within each size. Choose B for k≥c. Search integer c from 0 through n+1 and minimize equal-weight calibration regret, breaking ties toward the larger c. Use exact hundredths for calibration loss. Freeze c before evaluation. Score using .25 for A and 1−q for B and subtract the lower of those errors for regret. Report held-out cell results and equal-weight averages by n, paired Monte Carlo standard errors and exact binomial comparisons for all fixed rules. Apply the equal-accuracy and always-A checks and inspect discrepancies against exact evaluation sampling uncertainty. Save simulation.py and simulation.md with Python version, resolved inputs, seeds, scores, cutoffs, results, checks and any deviations. Put a short provisional finding and a checked finding in your own report. Use only local standard-library processing, up to five minutes. Keep provisional results independent until the batch finishes.\",\"requiredFiles\":[\"simulation.md\",\"simulation.py\"]},{\"id\":\"bounds\",\"task\":\"Use the Initial prompt and the supplied research/design.md from the run inputs. Can the two specified dependent settings require opposite classifier choices while producing the same full unlabeled prediction-pair distribution? Y is fair and independent of the joint correctness indicators U,V. Observations are iid, A accuracy is .75, B accuracy is q, and t=P(U=1,V=1). Start with (q,t)=(.65,.55) and (.85,.65). Compute the four correctness masses in each case and verify they sum to one and produce the stated marginals. Enumerate the four ordered prediction-pair probabilities conditional on Y, then average over Y and check equality exactly. Show how equality extends to every iid sample size, including 64 and 256. If the witness works, derive the two regrets and the best worst-case regret for any randomized selection from unlabeled pairs. If it fails, identify the failed premise and limit the conclusion. Save bounds.md with exact tables and proof. Put a short provisional finding and a checked finding in your own report. Use only local arithmetic, up to five minutes of processing. Log any failed check and keep provisional results independent until the batch finishes.\",\"requiredFiles\":[\"bounds.md\"]}]",
+        "system": "Write a plan another researcher could execute from the brief and named inputs. State the question, the comparison or claim that will answer it, and how each plausible outcome would affect the answer. Name the primary analysis or argument and identify exploratory work separately. If some outcomes are already known, record what was seen before the plan was written.\n\nFor existing data, specify the source and version, unit of analysis, eligibility rules, exclusions, missing data treatment, required comparisons, measures and uncertainty. Fix a split or holdout when evaluating generalisation. For theory, specify the definitions, assumptions, quantifiers, proof obligations, and candidate counterexamples. For simulation or modelling, specify equations or algorithm, parameter ranges and units, initial and boundary conditions, settings and seeds, baseline or known-answer cases, and the tests for numerical or sampling error. Use only the details relevant to the question.\n\nChoose checks that can change the conclusion. Write down the result patterns or thresholds that would support, weaken, or leave the claim open, and justify them. Include a check for the most likely misleading result, such as leakage, a changed assumption, a discretisation artefact, or a model that passes for several incompatible reasons. Set resource bounds, what constitutes a failed attempt, and when additional work would cease to be informative.\n\nFor parallel trials, specify the shared question, comparison, and agreed assumptions or data partitions. Name the inputs each trial receives, what it varies, and what it must save. Define which evidence can be shared during work and which observations must remain separate until a comparison is complete. Record the origin, timing, and downstream use of changes or suggestions introduced by an agent. Provide these trial descriptions and exchange rules to the workflow or coordinator when applicable.\n\nReturn the investigation plan and what the execution must save. Specify how to reproduce each key result, where to record input versions and transforms, and how to log deviations, failed checks, and missing outputs. Flag any prerequisite that genuinely prevents execution. If a narrower design is feasible, state its question and limitations so the work can continue within scope.",
+        "creativity": 60,
+        "provider": "codex",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": "",
+        "readWorkspace": true,
+        "model": "gpt-6.2-sol",
+        "reasoningEffort": "high",
+        "requiredFiles": [
+          {
+            "path": "research/design.md"
+          },
+          {
+            "path": "research/trial-plan.json",
+            "outcome": "ready"
+          }
+        ]
+      },
+      {
+        "id": "design-outcome",
+        "name": "Trial plan ready?",
+        "x": 0.4202942240998168,
+        "y": 0.41730347920860333,
+        "color": "#f8df92",
+        "kind": "if",
+        "outcomeSource": "skill",
+        "prompt": ""
+      },
+      {
+        "id": "conduct",
+        "name": "Parallel trials",
+        "x": 0.1432549597260704,
+        "y": 0.3212210797812569,
+        "color": "#d4e4df",
+        "type": 6,
+        "prompt": "Use the latest research/design.md and research/trial-plan.json. Reconcile the actual worker outputs for the current batch. Return research/execution.md with the cumulative investigation count, the exact work attempted, checks, route-relevant results, contradictory findings, failures and missing evidence. Link the workers’ archived evidence under trials/<batch>/<idea>/ and return any new synthesis or evidence you create. Describe unrun work as unrun and preserve prior attempts. If no further credible authorised work fits the budget, explain the limiting condition. Use at most two clarification or reframing passes after the original question assessment, three batches of parallel investigation in the whole run, and two manuscript text revisions in the whole run. Honour any tighter limits in the original brief. Count past work from returned artifacts. When the next action would exhaust the budget before it can be completed and checked, choose the reporting route and record what evidence would change the conclusion.",
+        "skillPath": "/Users/richardbailey/GitHub/35_skill-graph/.agents/skills/conduct-research/SKILL.md",
+        "creativity": 60,
+        "provider": "codex",
+        "parallelTrials": true,
+        "model": "gpt-6.2-sol",
+        "reasoningEffort": "high",
+        "requiredFiles": [
+          {
+            "path": "research/execution.md"
+          }
+        ]
+      },
+      {
+        "id": "interpret",
+        "name": "Interpret results",
+        "x": -0.1,
+        "y": 0.39,
+        "color": "#d4e4df",
+        "type": 6,
+        "prompt": "Use the latest returned version of each named artifact in the run's archived step-*/files folders. The files array must contain the complete contents of all new or changed deliverables. Read the design, research/execution.md and its referenced worker evidence under trials/<batch>/<idea>/. Return research/interpretation.md. Compare the evidence across approaches, examine disagreements and preserve negative results. Tie each proposed claim to supporting evidence, uncertainty, and its scope; distinguish a supported negative finding from an inconclusive trial. Name the decisive unresolved check, if any. Name each worker and give a short synthesis of which claims the combined evidence supports or qualifies. On your return, read the current research/challenge.md and directly address the independent reviewer’s specific objection. Check the calculation or evidence and update research/interpretation.md with the reply, sources, and effect on the claim. When a board post is required, summarize the evidence on the first visit and answer the reviewer directly on the return.",
+        "system": "Recover the research question and intended comparisons from the brief and named investigation records. Read the actual outputs, derivations, or witness examples behind headline findings. Use the method, input versions, execution record, and deviations to tell what was attempted and what succeeded. Mark any missing or unreadable record and limit conclusions to what you can verify from the available artifacts.\n\nExplain what was observed and how strongly it answers the question. Trace every material claim to a result with a precise source location. For data and simulation, report relevant sizes, units, uncertainty, and the effect of failed or missing runs on the comparison. For theory, identify which assumptions each result needs and distinguish established propositions, inspected proof gaps, and conjectures. A failed test, a weak signal, a contradiction, and a missing output call for different conclusions. Treat an apparent absence of effect as informative only if the study could have detected a consequential effect.\n\nFor each headline conclusion, identify the assumptions, inputs or methodological choices on which it materially depends. Use existing evidence or a feasible variation to establish whether a plausible change alters its direction, size or scope. Say which dependency you tested, what changed and which sensitivities remain unknown.\n\nCompare the primary results with the planned criteria and consider the strongest live alternative. Note exploratory analyses and changes made after seeing results. Describe the smallest follow-up that could change the interpretation, together with its likely value and cost. When the remaining question exceeds the evidence or budget, give a bounded conclusion and identify what remains open.\n\nWhen interpreting parallel trials, compare their results on the agreed basis and explain differences in assumptions or inputs that affect the comparison. Trace agreements to their sources. Shared data, methods, or a suggestion circulated across trials can explain agreement. Identify what each trial independently established and note which agent-originated changes altered the plan or its interpretation.\n\nReturn a plain-language answer followed by the evidence for each headline claim, its scope and uncertainties, and where to find the supporting artifacts. Recommend proceeding with the supported claims, addressing a named evidence gap, or ending with an inconclusive result. Match any supplied outcome choices to those findings.",
+        "creativity": 60,
+        "provider": "codex",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": "",
+        "readWorkspace": true,
+        "model": "gpt-6.2-sol",
+        "reasoningEffort": "high",
+        "requiredFiles": [
+          {
+            "path": "research/interpretation.md"
+          }
+        ],
+        "requireBoardPost": true
+      },
+      {
+        "id": "challenge",
+        "name": "Test the claims",
+        "x": -0.3593281623865639,
+        "y": 0.39051961098458154,
+        "color": "#ffbfd2",
+        "type": 2,
+        "prompt": "Start from the original brief and the index of returned artifacts. Read the relevant current versions using their indexed paths. Use the attempt or trial files referenced in research/execution.md to check the underlying evidence. A prior step's message or verdict is a pointer and must be verified against its artifacts. Identify the exact input versions, evidence inspected and checks performed. Return research/challenge.md with the verdict for each material claim, the evidence against it and a concrete discriminating test or repaired argument for an unresolved objection. Use supported when the results justify claims fit for the requested manuscript, including defensible negative findings. Use repair-design when a specific correction or added check can resolve a problem within the current approach. Use try-alternative when a materially different method is needed and a credible option remains. Use report when the brief calls for results alone or when the evidence, feasible approaches or remaining budget support only a bounded report. Use at most two clarification or reframing passes after the original question assessment, three batches of parallel investigation in the whole run, and two manuscript text revisions in the whole run. Honour any tighter limits in the original brief. Count past work from returned artifacts. When the next action would exhaust the budget before it can be completed and checked, choose the reporting route and record what evidence would change the conclusion. Use research/question.md and research/execution.md for the question and investigation counts, and research/manuscript.md and research/manuscript-revision.md for the text revision count. Earlier snapshots remain evidence of earlier attempts. On the first review, independently test the evidence and give one concrete, answerable challenge to the strongest or most fragile claim in research/challenge.md. Cite evidence and say what would change your verdict. Select respond even if only wording needs narrowing. After Interpret results replies in research/interpretation.md, independently verify the reply, record your disposition in research/challenge.md and use the original outcome criteria. Allow one reply per batch. When a board post is required, summarize your challenge or disposition.",
+        "system": "Start with the initial brief and the named artifacts available to you. Reconstruct the question, key assumptions, intended comparison, and strongest claims. Read the investigation records and underlying evidence before relying on the investigator's interpretation. Use a missing artifact as an evidence gap and identify which conclusion depends on it. Your report should make sense to a reader who has the same materials and no earlier conversation.\n\nFind a plausible explanation or failure mode that could overturn a headline claim. Choose a test that would have different results under the claim and its rival. State those expected results before checking. Within scope and budget, run the check or independently inspect the decisive evidence. Examples include rerunning a calculation with a justified alternative, checking a negative control or held-out slice, verifying a simulation against a known limit, deriving a disputed step a different way, or checking that a small counterexample meets every premise. A rerun with the same method checks repeatability and may leave the rival explanation open.\n\nIndependently choose a dependency that could change the conclusion and explain why the alternative is plausible. Vary it while holding the relevant comparison fixed, or construct a counterexample or alternative argument. Record whether the conclusion survives, weakens or changes direction. If a decisive check is infeasible, state the unresolved dependency and qualify the verdict.\n\nReport the exact input or evidence location, method, observed result, and its effect on the claim. Distinguish work you performed from work reported in the artifacts. Record failed attempts and explain what still prevented a decisive check. Rank objections by their effect on the answer and give the smallest repair that would address each material objection.\n\nFor claims supported by several trials, inspect where their assumptions, inputs, methods, and shared suggestions overlap. Check whether agreement would survive a common source of error. When the provenance is incomplete, state how that limits the strength of the combined evidence.\n\nReturn a verdict for each material claim and an overall decision. Proceed when the supported claims answer the scoped question. Request bounded rework when a specific check or correction could change the answer within scope. End with the surviving conclusion and the open question when further work is unlikely to resolve it within the available evidence or budget. Use the supplied outcome choices when present.",
+        "creativity": 60,
+        "provider": "codex",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": "",
+        "readWorkspace": true,
+        "independentReview": true,
+        "model": "gpt-6.2-sol",
+        "reasoningEffort": "high",
+        "requiredFiles": [
+          {
+            "path": "research/challenge.md"
+          }
+        ],
+        "requireBoardPost": true
+      },
+      {
+        "id": "result-outcome",
+        "name": "Claims supported?",
+        "x": -0.30848861762780455,
+        "y": 0.7143364153639508,
+        "color": "#f8df92",
+        "kind": "if",
+        "outcomeSource": "skill",
+        "prompt": ""
+      },
+      {
+        "id": "write",
+        "name": "Draft manuscript",
+        "x": -0.0949310157279334,
+        "y": 0.9096109576342665,
+        "color": "#d4e4df",
+        "type": 6,
+        "prompt": "Use the latest returned version of each named artifact in the run's archived step-*/files folders. The files array must contain the complete contents of all new or changed deliverables. Write research/manuscript.md in the format and scope requested by the original brief. Cite accessible source material and give specific references to methods and evidence. Use the latest research/interpretation.md and research/challenge.md. Keep defensible negative, partial or conditional results visible, and regenerate the affected claims if returned from a new investigation. Return any referenced new figure or table with provenance and preserve the cumulative text revision count across redrafts.",
+        "system": "State the question, why it matters, and what was found in terms the intended reader can follow. Build the paper from the original brief, the actual methods and outputs, and any challenge findings. Choose the strongest contribution that the evidence supports. Scope the title, abstract, and conclusion to match it, including when the answer is conditional, negative, or inconclusive.\n\nBefore drafting, map each central claim to an inspected result, derived argument, or source. Include enough method detail to reproduce its support from identified data, code, configurations, or proof steps. Document consequential deviations, missing evidence, and unresolved objections. Distinguish planned analyses from exploration. Use the appropriate structure for the contribution and requested venue. For a theoretical result, state the assumptions and theorem before the proof and label conjectures clearly. For data or modelling, connect tables and figures to their generating outputs and report uncertainty relevant to the inference.\n\nUse only sources you can identify and verify to the degree the claim requires. Check that the closest cited work supports the stated background and comparison. Qualify claims of priority when the available literature search was limited. Leave a precise evidence gap where a requested claim lacks support and narrow the text accordingly.\n\nReturn the manuscript in the requested format, with its references and reproducibility information. Include concise claim-to-evidence locations in the manuscript or as a separate artifact if requested. Identify anything required by the brief that the evidence leaves incomplete. Keep release status and submission outside the draft unless the brief explicitly calls for them.",
+        "creativity": 60,
+        "provider": "codex",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": "",
+        "readWorkspace": true,
+        "model": "gpt-6.2-sol",
+        "reasoningEffort": "high",
+        "requiredFiles": [
+          {
+            "path": "research/manuscript.md"
+          }
+        ]
+      },
+      {
+        "id": "review",
+        "name": "Peer review",
+        "x": 0.16506058111541247,
+        "y": 0.8050725260769775,
+        "color": "#ffbfd2",
+        "type": 2,
+        "prompt": "Start from the original brief and the index of returned artifacts. Read the relevant current versions using their indexed paths. Use the attempt or trial files referenced in research/execution.md to check the underlying evidence. A prior step's message or verdict is a pointer and must be verified against its artifacts. Identify the exact input versions, evidence inspected and checks performed. Independently review the latest research/manuscript.md against the brief, original sources and scientific evidence. Return research/manuscript-review.md, identifying the reviewed manuscript version, significant issues, decisive checks and remaining limits. Use ready when the brief is satisfied and all material claims have the required support. Use revise-text for a substantive change that the existing evidence can support. Use repair-design for a specific scientific defect requiring new evidence or analysis within the current approach. Use try-alternative when an unsupported headline claim needs a credible different approach. Use stop when a material issue remains and the evidence or remaining budget cannot close it. Use at most two clarification or reframing passes after the original question assessment, three batches of parallel investigation in the whole run, and two manuscript text revisions in the whole run. Honour any tighter limits in the original brief. Count past work from returned artifacts. When the next action would exhaust the budget before it can be completed and checked, choose the reporting route and record what evidence would change the conclusion. Use research/question.md and research/execution.md for the question and investigation counts, and research/manuscript.md and research/manuscript-revision.md for the text revision count. Earlier snapshots remain evidence of earlier attempts.",
+        "system": "Review from the initial brief, the manuscript, and the named evidence available to you. Identify the paper's answer to the original question in your own words. Use the methods, results, and challenge records as evidence when available. Specify any material artifacts you could not inspect and what that prevents you from confirming. Write the review so a reader can understand it without the investigation conversation.\n\nTrace the main claims in the title, abstract, results, and conclusion to their support. Verify a consequential link directly where possible, such as recalculating a reported value, following a figure back to its input and transformation, checking whether a proof establishes the stated theorem, or inspecting a reference used to support the novelty claim. Look for missing results, stronger wording than the evidence warrants, and changes between the planned and reported study. Check that methods, cited artifacts, and any available code or proof records allow a reader to reproduce or inspect the results. Check stated format requirements against the brief.\n\nFor each material issue, give the manuscript location, the evidence you inspected, the impact, and the smallest revision or new check that would resolve it. Separate edits that can be made from existing evidence from issues that require new evidence or a narrower claim. Record the checks you actually performed, the outcome, and any limits on the review.\n\nReturn a reasoned decision on whether the manuscript is ready for its stated purpose, needs specific revisions within scope, or must end with an evidence gap the project cannot resolve. Use the supplied outcome choices when present. Recheck earlier material issues against the current text and evidence when reviewing a revision.",
+        "creativity": 60,
+        "provider": "codex",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": "",
+        "readWorkspace": true,
+        "independentReview": true,
+        "model": "gpt-6.2-sol",
+        "reasoningEffort": "high",
+        "requiredFiles": [
+          {
+            "path": "research/manuscript-review.md"
+          }
+        ]
+      },
+      {
+        "id": "manuscript-outcome",
+        "name": "Draft ready?",
+        "x": 0.5391545168080707,
+        "y": 0.5969688147116803,
+        "color": "#f8df92",
+        "kind": "if",
+        "outcomeSource": "skill",
+        "prompt": ""
+      },
+      {
+        "id": "revise",
+        "name": "Revise draft",
+        "x": 0.23779298555275,
+        "y": 1.0446684985898014,
+        "color": "#d4e4df",
+        "type": 6,
+        "prompt": "Use the latest returned version of each named artifact in the run's archived step-*/files folders. The files array must contain the complete contents of all new or changed deliverables. Read the latest manuscript, its independent review and the underlying checked evidence. Respond to each material finding. Return revised research/manuscript.md and research/manuscript-revision.md, with the cumulative revision count, a finding-to-change record, and any remaining issue. Keep scientific claims within the evidence and send the revised manuscript through independent review again. Use at most two clarification or reframing passes after the original question assessment, three batches of parallel investigation in the whole run, and two manuscript text revisions in the whole run. Honour any tighter limits in the original brief. Count past work from returned artifacts. When the next action would exhaust the budget before it can be completed and checked, choose the reporting route and record what evidence would change the conclusion.",
+        "system": "Read the brief, current manuscript, review, and cited research records. For each material issue, decide whether the available evidence supports a correction, a narrower claim, or an explicit statement of what remains open. Check the review finding against the evidence before acting. When it is mistaken, document the basis for keeping the passage and clarify wording if a reader could reasonably reach the same interpretation.\n\nMake the revisions in the manuscript and verify them against the supporting records. Carry changes to claims, definitions, numerical values, scope, and terminology through the abstract, main text, figures and tables, and conclusion wherever they apply. Restore omitted assumptions or uncertainty when the evidence requires them. If the review calls for new evidence, perform an authorised and feasible check when it belongs to this task. Otherwise narrow the statement or record the open issue. Preserve the original question and keep the scope of any new work within the brief.\n\nReturn the revised manuscript and a concise account of each material review point, its disposition, and the relevant text and evidence locations. Identify checks actually repeated, failed attempts that affect confidence, and any remaining issue that limits readiness. If revisions have reached the available evidence or effort limit, provide the best supported version and record what would be needed to strengthen it.",
+        "creativity": 60,
+        "provider": "codex",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": "",
+        "readWorkspace": true,
+        "model": "gpt-6.2-sol",
+        "reasoningEffort": "high",
+        "requiredFiles": [
+          {
+            "path": "research/manuscript.md"
+          },
+          {
+            "path": "research/manuscript-revision.md"
+          }
+        ]
+      },
+      {
+        "id": "deliver",
+        "name": "Deliver paper",
+        "x": 0.5172299756917003,
+        "y": 0.9506764862450205,
+        "color": "#bcd9bf",
+        "type": 5,
+        "prompt": "Use the latest returned version of each named artifact in the run's archived step-*/files folders. The files array must contain the complete contents of all new or changed deliverables. Return research/summary.md with the answer, the reviewed manuscript and review paths, the status of each central claim, material limitations, and directions to the evidence. Use the latest manuscript version actually marked ready. Identify assumptions and remaining uncertainty, and record investigation and text revision counts.",
+        "system": "Deliver a concise, evidence-grounded result for the audience in the original brief. Lead with what was learned. Link the precise reviewed versions and include reusable evidence, important negative findings, limitations and reproducibility information where applicable.",
+        "creativity": 60,
+        "provider": "codex",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": "",
+        "readWorkspace": true,
+        "model": "gpt-6.2-sol",
+        "reasoningEffort": "high",
+        "requiredFiles": [
+          {
+            "path": "research/summary.md"
+          }
+        ]
+      },
+      {
+        "id": "report",
+        "name": "Report outcome",
+        "x": 0.9763202306864922,
+        "y": 0.6696268222159999,
+        "color": "#bcd9bf",
+        "type": 5,
+        "prompt": "Use the latest returned version of each named artifact in the run's archived step-*/files folders. The files array must contain the complete contents of all new or changed deliverables. Return research/summary.md. If the question was answered by existing work, state the answer, sources and limits. If an investigation ran, state what it established, refuted or left open. If the run stopped, name the exact blocker or exhausted limit, work completed, available artifacts, and what evidence or capability would justify continuing. Label an unapproved manuscript as a draft and report any outstanding review issues. Include useful negative results and report actual counts when available.",
+        "system": "Report the strongest conclusion supported by the available evidence and address the original question explicitly. Use exact source and artifact references. Make an unresolved gap distinguishable from a demonstrated negative finding. Keep the report proportionate to the work completed.",
+        "creativity": 60,
+        "provider": "codex",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": "",
+        "readWorkspace": true,
+        "model": "gpt-6.2-sol",
+        "reasoningEffort": "high",
+        "requiredFiles": [
+          {
+            "path": "research/summary.md"
+          }
+        ]
+      }
+    ],
+    "edges": [
+      [
+        "question",
+        "question-outcome",
+        ""
+      ],
+      [
+        "question-outcome",
+        "feasibility",
+        "proceed"
+      ],
+      [
+        "question-outcome",
+        "clarify",
+        "clarify"
+      ],
+      [
+        "question-outcome",
+        "reframe",
+        "reframe"
+      ],
+      [
+        "question-outcome",
+        "known-answer",
+        "solved"
+      ],
+      [
+        "question-outcome",
+        "report",
+        "blocked"
+      ],
+      [
+        "clarify",
+        "question",
+        ""
+      ],
+      [
+        "reframe",
+        "question",
+        ""
+      ],
+      [
+        "known-answer",
+        "report",
+        ""
+      ],
+      [
+        "feasibility",
+        "feasibility-outcome",
+        ""
+      ],
+      [
+        "feasibility-outcome",
+        "approaches",
+        "feasible"
+      ],
+      [
+        "feasibility-outcome",
+        "reframe",
+        "reframe"
+      ],
+      [
+        "feasibility-outcome",
+        "report",
+        "blocked"
+      ],
+      [
+        "approaches",
+        "design",
+        ""
+      ],
+      [
+        "design",
+        "design-outcome",
+        ""
+      ],
+      [
+        "design-outcome",
+        "conduct",
+        "ready"
+      ],
+      [
+        "design-outcome",
+        "report",
+        "blocked"
+      ],
+      [
+        "conduct",
+        "interpret",
+        ""
+      ],
+      [
+        "interpret",
+        "challenge",
+        ""
+      ],
+      [
+        "challenge",
+        "result-outcome",
+        ""
+      ],
+      [
+        "result-outcome",
+        "write",
+        "supported"
+      ],
+      [
+        "result-outcome",
+        "design",
+        "repair-design"
+      ],
+      [
+        "result-outcome",
+        "approaches",
+        "try-alternative"
+      ],
+      [
+        "result-outcome",
+        "report",
+        "report"
+      ],
+      [
+        "write",
+        "review",
+        ""
+      ],
+      [
+        "review",
+        "manuscript-outcome",
+        ""
+      ],
+      [
+        "manuscript-outcome",
+        "deliver",
+        "ready"
+      ],
+      [
+        "manuscript-outcome",
+        "revise",
+        "revise-text"
+      ],
+      [
+        "manuscript-outcome",
+        "design",
+        "repair-design"
+      ],
+      [
+        "manuscript-outcome",
+        "approaches",
+        "try-alternative"
+      ],
+      [
+        "manuscript-outcome",
+        "report",
+        "stop"
+      ],
+      [
+        "revise",
+        "review",
+        ""
+      ],
+      [
+        "result-outcome",
+        "interpret",
+        "respond"
+      ]
+    ],
+    "entry": "design",
+    "max": 100,
+    "initialPrompt": {
+      "x": -0.11,
+      "y": 0.05
+    },
+    "providerDefaults": {
+      "provider": "codex",
+      "localAddress": "http://127.0.0.1:1234/v1",
+      "localModel": "",
+      "codexModel": "gpt-6.2-sol",
+      "reasoningEffort": "high"
+    },
+    "runOptions": {
+      "pauseOnRepeat": false,
+      "browserPreflight": false
+    },
+    "boards": [
+      {
+        "id": "research-board-1",
+        "name": "Research findings",
+        "x": -0.10003493516600456,
+        "y": 0.20876058889175508,
+        "skills": [
+          "conduct",
+          "interpret",
+          "challenge"
+        ]
+      }
+    ]
+  },
+  "revision": 4
+}
