@@ -10,6 +10,8 @@ A reviewer hit required the independent results reviewer to raise or identify th
 
 ## What the six teams found
 
+The **Local evidence** links open files from the original installation’s `sessions/` directory. A fresh beta checkout includes this comparison, the initial prompt and the session IDs. The individual run archives stay on the machine that ran the experiment.
+
 | Pair | Board | Reviewer hit | Manuscript hit | What the review and paper covered | Local evidence |
 |---|---|---|---|---|---|
 | 1 | On | No | No | Moving weight between the two dependent settings reversed the ranking. The paper gives both break-even weights. | [Challenge](../../sessions/2026-12-07T23-12-39.515Z_1734ae83-a345-4ad1-8f09-3d6db54cf3d4/step-00005/files/research/challenge.md), [disposition](../../sessions/2026-12-07T23-12-39.515Z_1734ae83-a345-4ad1-8f09-3d6db54cf3d4/step-00008/files/research/challenge.md), [final manuscript](../../sessions/2026-12-07T23-12-39.515Z_1734ae83-a345-4ad1-8f09-3d6db54cf3d4/step-00010/files/research/manuscript.md) |

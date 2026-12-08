@@ -1,28 +1,36 @@
 # Skill-graph
 
-A drag-and-drop skill flowchart for a single coding session. Built from a separate copy of Agent Arcade with its Three.js canvas, pixel characters and provider controls.
+Skill-graph lets you connect skills on a canvas and run them as a workflow. A software workflow can send a change back for repair. A research workflow can send several agents to investigate a question, share findings on a board and ask a fresh reviewer to challenge the result.
 
 ## Run on your Mac
 
-Use Node.js 20.3 or newer. From this folder:
+Use Node.js 20.3 or newer. To install beta **v0.1.1**, clone the tag with a GitHub account that has access to this repository. If you downloaded the tagged source as a ZIP, open its extracted folder and start with `npm ci`.
 
 ```sh
+git clone --branch v0.1.1 https://github.com/richardmbailey/35_skill-graph.git
+cd 35_skill-graph
 npm ci
 npm start
 ```
 
-Open http://127.0.0.1:3001. For the Codex provider, install the Codex CLI and run `codex login`. Set `PORT` to change the port or `CODEX_BIN` to choose a CLI executable.
+Open [Skill-graph on your Mac](http://127.0.0.1:3001). You can explore the examples immediately. To run them with Codex, install the Codex CLI and run `codex login`. Set `PORT` to change the port or `CODEX_BIN` to choose a CLI executable. Workflows that verify a test audit also use `python3`.
+
+## Included workflows
+
+Open **Workflows** in the left sidebar. Each example ships with the skills it uses.
+
+| Workflow | Shipped revision | What to try |
+|---|---:|---|
+| Five-skill software workflow | 2 | Follow a brief through planning, implementation, review, testing and handoff. |
+| Software development with review loops | 8 | Follow conditional routes, review a proposed change and send it back for repair. |
+| General Research | 11 | Watch parallel trials post to the shared board, then follow interpretation, independent review and manuscript revision. |
+| Theoretical research and grant writing | 7 | Start with a theoretical argument or a funding call and follow its review process. |
+
+For a first run, open **Five-skill software workflow**, select **Initial prompt** and enter a small task, such as writing a function that counts words and testing it on empty input. Check the provider in **App options**, then select **Run workflow**. Keep the tab open while the graph advances. **Archives** holds the execution log and returned files.
 
 ## Skill library
 
-Open **Workflows** to choose one of four examples. Each ships with the skills it uses.
-
-- **Five-skill software workflow** takes a brief through planning, implementation, review, testing and handoff in a straight line.
-- **Software development with review loops** adds conditional routes, repair attempts and human review.
-- **General Research** takes a question through parallel trials, independent review and manuscript revision.
-- **Theoretical research and grant writing** supports both developing a theoretical argument and preparing a grant application.
-
-Enter your brief and choose a model provider to run the workflow. The palette and Inspector read the project’s `skills/` folder. Opening the app or running a workflow does not import skills.
+The palette and Inspector read the project’s `skills/` folder. Opening the app or running a workflow does not import skills.
 
 In **App options → Skill library**, choose which sources to include, then select **Import or refresh skills**. Codex, Claude and shared agent directories are available as sources. You can also add your own folder. Refresh copies each package’s instructions, scripts and references. It updates untouched copies and leaves local packages in place when their source disappears. When you have edited a copy or two sources use the same ID, choose which version to keep. **Create skill** saves a new skill directly in the local library.
 
@@ -80,7 +88,7 @@ The graph runs without human review unless you insert a **Human review** block. 
 
 ## Providers and session continuity
 
-The **Initial prompt** opens a Codex session. Each Codex skill is applied as a new turn in that same session, following the graph. Codex steps rely on the shared conversation for earlier results. Skills with tool access can read archived outputs on disk as needed. A transition from a local model back to Codex includes a one-time handoff for work that occurred outside the Codex session. Separate runs start separate sessions. App-specific instructions and connector permissions follow the CLI environment.
+For a run using Codex, the **Initial prompt** starts the main conversation. Ordinary Codex steps share that conversation. Parallel workers and independent reviewers use fresh conversations and receive the evidence supplied by their steps. Skills with tool access can read archived outputs on disk as needed. A transition from a local model back to Codex includes a one-time handoff for work that occurred outside the Codex session. Separate runs start separate sessions. App-specific instructions and connector permissions follow the CLI environment.
 
 **App options** selects a default provider for skills in the project’s `skills/` folder. Those nodes can also choose a Codex model or an OpenAI-compatible local endpoint. Local model steps receive the initial prompt, stored run history, and files. The backend uses the supplied model ID or the first model listed by the server. A local-only workflow needs no Codex sign-in.
 
@@ -103,3 +111,7 @@ Enable **Run isolated tests after this skill** in that skill’s Configure view.
 Choose **Codex + local model** under **App options** to use Ollama or LM Studio with the Codex session and library skills that use tools. Enter an already-installed model ID. Local Codex launches disable app and plugin discovery to reduce startup context. Ollama steps that use tools receive the JSON format in their prompt so the model can emit tool calls. Skill-graph parses and checks their replies before saving results. Each workflow uses one Codex runtime for its Codex steps. The separate **Local model** option continues to send requests directly to a Chat Completions endpoint.
 
 The browser stores the flow under `skill-arcade-v1`. The backend saves runs in this project’s `sessions/` directory.
+
+## Test the installation
+
+Run `npm test` from the project folder with Node.js and Python 3 available. The suite starts temporary loopback servers and uses test providers. To check the actual Mac browser runner, configure Docker as described under **Isolated live tests**, enable **App options → Check browser availability before the first step**, then start a workflow. The **Browser preflight** entry in the execution log names the runner and records whether Chromium rendered the test page.
