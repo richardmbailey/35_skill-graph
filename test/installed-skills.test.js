@@ -58,7 +58,7 @@ async function startTestServer(t, { installResearchSkill = false, importExamples
     await rm(dir, { recursive: true, force: true });
   });
   await Promise.all([
-    ...["server.js", "skill-dependencies.js", "skill-library.js", "runtime", "run-connections.js", "skill-catalog.js", "skill-definitions.js", "skill-snapshots.js", "prompt-records.js", "sessions.js", "workflows.js", "local-model.js", "audit-outcome.js", "browser-preflight.js", "isolated-tests.js", "parallel-trials.js", "message-boards.js", "package.json", "step-schema.json", "public", "skills"].map(
+    ...["server.js", "workflow-review.js", "handoffs.js", "skill-dependencies.js", "skill-library.js", "runtime", "run-connections.js", "skill-catalog.js", "skill-definitions.js", "skill-snapshots.js", "prompt-records.js", "sessions.js", "workflows.js", "local-model.js", "audit-outcome.js", "browser-preflight.js", "isolated-tests.js", "parallel-trials.js", "message-boards.js", "package.json", "step-schema.json", "public", "skills"].map(
       (name) => cp(path.join(project, name), path.join(dir, name), { recursive: true }),
     ),
     symlink(path.join(project, "node_modules"), path.join(dir, "node_modules")),
@@ -1339,8 +1339,8 @@ test("hidden skills and elements are reported and still run through to completio
 test("shipped workflows open and capture their skills before any import", async t => {
   const {base, dir, post, log} = await startTestServer(t, {importExamples:false});
   const examples = [
-    {id:"five-skill-software", name:"Five-skill software workflow", revision:2},
     {id:"general-research", name:"General Research", revision:11},
+    {id:"five-skill-software", name:"Simple software workflow", revision:16},
     {id:"aefc8867-4811-46a3-8eb4-ad53461b71a4", name:"Software development with review loops", revision:8},
     {id:"theoretical-research-and-grants", name:"Theoretical research and grant writing", revision:7},
   ];

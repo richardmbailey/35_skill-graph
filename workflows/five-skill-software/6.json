@@ -1,0 +1,141 @@
+{
+  "name": "Simple software workflow",
+  "flow": {
+    "skills": [
+      {
+        "id": "17b6c75f-070f-4ead-8ce3-18154d4e7489",
+        "type": 6,
+        "name": "rb-create-implementation-plan",
+        "color": "#d4e4df",
+        "prompt": "Read the initial prompt. Write a concise implementation plan in plan.md. Identify the deliverable, acceptance criteria, edge cases and checks to run. Record any assumptions needed to proceed. Leave implementation for the next step.",
+        "x": 0.4906505233170481,
+        "y": 0.18016483679178413,
+        "creativity": 60,
+        "model": "",
+        "provider": "codex",
+        "librarySkill": "rb-create-implementation-plan",
+        "usesTools": true
+      },
+      {
+        "id": "f0baf9d8-e46b-4dde-a477-d4432a1ced89",
+        "type": 6,
+        "name": "rb-implement-with-tests",
+        "color": "#d4e4df",
+        "prompt": "Read plan.md and the initial prompt. Implement the agreed software in the shared workspace and run proportionate automated checks. Write build-notes.md with the files changed, the commands and results, and anything still unresolved. Leave the source and the checks in the workspace for review.",
+        "x": 0.8003640757634901,
+        "y": 0.1797544273729902,
+        "creativity": 60,
+        "model": "",
+        "provider": "codex",
+        "librarySkill": "rb-implement-with-tests",
+        "usesTools": true
+      },
+      {
+        "id": "ce628a82-50f1-4bc0-ba4a-62d0fe59e086",
+        "type": 6,
+        "name": "rb-review-pr-or-diff",
+        "color": "#d4e4df",
+        "prompt": "Read plan.md, build-notes.md and the candidate source. Review the changes against the initial prompt and plan. For a new project, review against an empty baseline. Write review.md with evidence for any findings and concrete cases for the Test step. Keep the candidate unchanged during review.",
+        "x": 0.7998769325316705,
+        "y": 0.6792781001821975,
+        "creativity": 60,
+        "model": "",
+        "provider": "codex",
+        "librarySkill": "rb-review-pr-or-diff",
+        "usesTools": true
+      },
+      {
+        "id": "c8a5108a-416a-40f4-b8c1-7e3b21818577",
+        "type": 6,
+        "name": "rb-build-test-suite",
+        "color": "#d4e4df",
+        "prompt": "Read review.md, plan.md and the current source. Run the relevant existing checks. Add focused tests for important gaps from the review and fix demonstrated defects where the initial prompt authorizes it. Write test-results.md with the exact commands, outcomes, and checks still outstanding. Keep the work in this session and report the scope of the verification.",
+        "x": 0.49234078609879184,
+        "y": 0.7868531152330719,
+        "creativity": 60,
+        "model": "",
+        "provider": "codex",
+        "librarySkill": "rb-build-test-suite",
+        "usesTools": true
+      },
+      {
+        "id": "e8317017-c244-42ea-a443-5bef68614810",
+        "type": 6,
+        "name": "rb-end-session",
+        "color": "#d4e4df",
+        "prompt": "Read test-results.md and verify that the final files match the tested candidate. Return the requested deliverables in files so they appear in the run archive. Give a concise handoff with how to use the result, what passed, and any remaining limitations. Keep working notes in the shared workspace.",
+        "x": 0.18016154995752282,
+        "y": 0.6811596899169641,
+        "creativity": 60,
+        "model": "",
+        "provider": "codex",
+        "librarySkill": "rb-end-session",
+        "usesTools": true
+      },
+      {
+        "id": "c12cf7f7-e09d-4b0d-b7eb-2d68b5beadf4",
+        "name": "Review",
+        "color": "#ffbfd2",
+        "x": 0.49118773105110686,
+        "y": 0.502552067267048,
+        "type": 2,
+        "prompt": "",
+        "librarySkill": "review",
+        "creativity": 60,
+        "provider": "codex",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": ""
+      }
+    ],
+    "edges": [
+      [
+        "17b6c75f-070f-4ead-8ce3-18154d4e7489",
+        "f0baf9d8-e46b-4dde-a477-d4432a1ced89",
+        ""
+      ],
+      [
+        "f0baf9d8-e46b-4dde-a477-d4432a1ced89",
+        "ce628a82-50f1-4bc0-ba4a-62d0fe59e086",
+        ""
+      ],
+      [
+        "ce628a82-50f1-4bc0-ba4a-62d0fe59e086",
+        "c8a5108a-416a-40f4-b8c1-7e3b21818577",
+        ""
+      ],
+      [
+        "c8a5108a-416a-40f4-b8c1-7e3b21818577",
+        "e8317017-c244-42ea-a443-5bef68614810",
+        ""
+      ],
+      [
+        "c8a5108a-416a-40f4-b8c1-7e3b21818577",
+        "c12cf7f7-e09d-4b0d-b7eb-2d68b5beadf4",
+        ""
+      ],
+      [
+        "c12cf7f7-e09d-4b0d-b7eb-2d68b5beadf4",
+        "e8317017-c244-42ea-a443-5bef68614810",
+        "If all tests pass and the application is ready to deliver."
+      ],
+      [
+        "c12cf7f7-e09d-4b0d-b7eb-2d68b5beadf4",
+        "f0baf9d8-e46b-4dde-a477-d4432a1ced89",
+        "If there are failing or unfinished tests, or if the application is incomplete according to the specification."
+      ]
+    ],
+    "entry": "17b6c75f-070f-4ead-8ce3-18154d4e7489",
+    "max": 50,
+    "initialPrompt": {
+      "x": 0.19629884404957504,
+      "y": 0.18107977741093448
+    },
+    "providerDefaults": {
+      "provider": "codex",
+      "localAddress": "http://127.0.0.1:1234/v1",
+      "localModel": ""
+    },
+    "boards": []
+  },
+  "revision": 6
+}

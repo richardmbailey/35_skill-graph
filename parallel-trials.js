@@ -50,7 +50,12 @@ function validateInputs({ dir, number, goal, plan, evidence, runWorker }) {
     if (outputs !== undefined && (!Array.isArray(outputs) || outputs.length > fileCountLimit ||
         outputs.some(file => !validArtifactPath(file) || ["board-posts", ...runnerFiles].includes(file.split("/")[0]))))
       throw new Error("Trial requiredFiles must list relative evidence filenames.");
-    return { id: trial.id, task, ...(outputs !== undefined && { requiredFiles: outputs }) };
+    const inputs = trial.inputFiles;
+    if (inputs !== undefined && (!Array.isArray(inputs) || inputs.length > 64 ||
+        inputs.some(file => !validArtifactPath(file)) || new Set(inputs).size !== inputs.length))
+      throw new Error("Trial inputFiles must list distinct relative paths of returned evidence.");
+    return { id: trial.id, task, ...(outputs !== undefined && { requiredFiles: outputs }),
+      ...(inputs !== undefined && { inputFiles: inputs }) };
   });
 }
 
@@ -279,11 +284,22 @@ export async function runResearchTrials({ dir, number, goal, plan, evidence, boa
   });
   const shareFindings = boards === undefined && plan.shareFindings !== false;
   const signature = createHash("sha256").update(JSON.stringify({ goal, assignments, evidence, ...(!shareFindings && { shareFindings }), ...(boards && { boards }) })).digest("hex");
+  const returned = new Map();
+  for (const file of evidence) {
+    const relative = path.relative(dir, file);
+    const version = /^step-\d+\/files\/(.+)$/.exec(relative);
+    if (version) returned.set(version[1], file);
+  }
   const trials = assignments.map((assignment) => {
     const relative = `trials/step-${String(number).padStart(5, "0")}/${assignment.id}`;
     const directory = path.join(runDirectory, relative);
     const workspace = path.join(directory, "workspace");
-    return { ...assignment, boards: boards ?? [], explicitBoards: boards !== undefined, shareFindings, relative, directory, workspace, boardPath: path.join(workspace, boardName), statusPath: path.join(directory, "status.json") };
+    const inputs = assignment.inputFiles?.map(name => {
+      const source = returned.get(name);
+      if (!source) throw new Error("Trial " + assignment.id + " needs a returned file that is missing: " + name);
+      return source;
+    }) ?? evidence;
+    return { ...assignment, inputs, boards: boards ?? [], explicitBoards: boards !== undefined, shareFindings, relative, directory, workspace, boardPath: path.join(workspace, boardName), statusPath: path.join(directory, "status.json") };
   });
   signal.throwIfAborted();
   const batchDirectory = path.dirname(trials[0].directory);
@@ -291,6 +307,7 @@ export async function runResearchTrials({ dir, number, goal, plan, evidence, boa
   const connectionFile = path.join(batchDirectory, "connections.json");
   const workers = trials.map(trial => ({
     id: trial.id, coordinator,
+    inputs: trial.explicitBoards || trial.shareFindings ? trial.inputs : [],
     peers: shareFindings || trial.boards.length ? trials.filter(peer => peer !== trial).map(peer => peer.id) : [],
     boards: shareFindings ? ["shared trial notes"] : boardMembers,
     notes: trial.boards.map(board => ({
@@ -306,7 +323,7 @@ export async function runResearchTrials({ dir, number, goal, plan, evidence, boa
   signal.throwIfAborted();
   const outcomes = await allTrials(trials, (trial, index) => cached[index]
     ? { directory: trial.directory, record: cached[index] }
-    : executeTrial(trial, workerPrompt(trial, goal, evidence, connections.workers[index]), signature, signal, runWorker));
+    : executeTrial(trial, workerPrompt(trial, goal, connections.workers[index].inputs, connections.workers[index]), signature, signal, runWorker));
   signal.throwIfAborted();
 
   const files = [];

@@ -1,0 +1,392 @@
+{
+  "name": "Theoretical research and grant writing",
+  "flow": {
+    "skills": [
+      {
+        "id": "choose",
+        "name": "Choose your starting point",
+        "x": 0,
+        "y": 0.48,
+        "prompt": "Start with a theoretical question or with a grant brief. For both, start with theory. In the Initial prompt or your response, give the question, closest work and intended contribution, or the funding call text and your project notes. You can also give readable local file paths.",
+        "kind": "human-review",
+        "color": "#c7e1ee",
+        "responseMode": "optional"
+      },
+      {
+        "id": "prior-art",
+        "name": "Assess the research question",
+        "x": 0.35,
+        "y": 0,
+        "prompt": "Use the stated contribution type. Inspect the closest primary results and record what they establish and which sources were accessible. Return theory/question.md with the question, nearest work, source locations and gate decision. Use proceed when the question is ready for theory, clarify when narrowing or missing sources need the researcher, and stop when the premise fails. Give the reason in the message, including the precise missing input if any.",
+        "type": 6,
+        "provider": "codex",
+        "color": "#d4e4df",
+        "creativity": 60,
+        "skillPath": "/Users/richardbailey/GitHub/rb-skills/rb-research-question-gate/SKILL.md"
+      },
+      {
+        "id": "question-decision",
+        "name": "Is the question ready?",
+        "x": 0.6415858404163133,
+        "y": 0.20476948316391583,
+        "prompt": "",
+        "kind": "if",
+        "outcomeSource": "skill",
+        "color": "#f8df92"
+      },
+      {
+        "id": "question-input",
+        "name": "Reframe the question",
+        "x": 0.7,
+        "y": -0.36,
+        "prompt": "Provide the missing source or describe the narrower question in your response to reassess it. You can also finish with the evidence available.",
+        "kind": "human-review",
+        "color": "#c7e1ee",
+        "responseMode": "optional"
+      },
+      {
+        "id": "claim",
+        "name": "Formulate the claim",
+        "x": 1.05,
+        "y": 0,
+        "prompt": "Use the latest gate decision and researcher feedback. Return theory/claim.md.",
+        "system": "Start with the question a reader would like answered. State the smallest mathematical claim whose resolution would answer it. Define the objects, quantifiers, assumptions and conclusion. For a learning problem, specify what the learner observes, which quantities are random, the distribution or adversary, and the measure of performance. For an algorithmic claim, specify the model of computation and the resource being bounded.\n\nGive a small worked example and a boundary case. Compare the candidate with the closest known result identified in the evidence. Say exactly which hypothesis, regime or conclusion differs. Identify what would disprove the claim. Mark conjectures, imported lemmas and source gaps explicitly. For exploratory questions, propose a tractable special case and explain what resolving it would tell us about the original question.\n\nReturn the statement, its scope and its relationship to the original question. When revising, identify the earlier statement and explain the mathematical effect of each change.",
+        "type": 6,
+        "provider": "codex",
+        "readWorkspace": true,
+        "creativity": 60,
+        "color": "#d4e4df",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": ""
+      },
+      {
+        "id": "proof",
+        "name": "Develop the argument",
+        "x": 1.4059699409316346,
+        "y": -0.24072845101251553,
+        "prompt": "Return theory/argument.md, including the exact statement you attempted. Preserve useful negative results.",
+        "system": "Use the agreed statement and definitions. Explain the main idea, then give a derivation with enough detail to check each nontrivial step. For every imported theorem, identify its source and show that its hypotheses hold here. Track which assumptions each lemma uses. Check quantifiers, constants and limiting operations when they affect the conclusion.\n\nIf an implication fails, construct the smallest example you can that satisfies the assumptions and violates the conclusion. If only a special case works, state its additional assumptions and prove that version separately. Keep the original question visible. Numerical examples can suggest or challenge a conjecture. Only describe a calculation as executed when there is an actual result to inspect.\n\nReturn a research note that distinguishes the derivation, any counterexample, and the first unresolved step. Include enough detail for another reader to reconstruct the argument, including unsuccessful reasoning when it explains a limitation.",
+        "type": 6,
+        "provider": "codex",
+        "readWorkspace": true,
+        "creativity": 60,
+        "color": "#d4e4df",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": ""
+      },
+      {
+        "id": "proof-check",
+        "name": "Challenge the argument",
+        "x": 1.75,
+        "y": 0,
+        "prompt": "Read the latest statement and derivation. Return theory/review.md. In the message show the strongest surviving result, the decisive check, and any gaps so the researcher can choose the next step.",
+        "system": "Restate the claim from the definitions before reading the proposed conclusion. Try a different derivation of the most consequential step. Test boundary cases and search for a small counterexample. For example, consider a one-element sample, perfectly dependent observations, or a limiting parameter when allowed by the statement. Choose cases that discriminate between competing interpretations.\n\nTrace every essential inference to an assumption, earlier step or cited result. Inspect the cited result when available and record any unverified dependency. For a proposed counterexample, verify separately that it satisfies every premise and that its conclusion fails. Check that revisions answer the original question and that a proof of a special case has the right label.\n\nReturn a verdict for each headline claim: supported under stated assumptions, refuted, or open. Justify the verdict with a derivation, a witness or the first material gap. Identify the smallest useful repair and the result a reader could safely cite today. Describe the checks actually performed and who performed them.",
+        "type": 6,
+        "provider": "codex",
+        "readWorkspace": true,
+        "creativity": 60,
+        "color": "#d4e4df",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": ""
+      },
+      {
+        "id": "research-review",
+        "name": "Review the research result",
+        "x": 2.0824821417871235,
+        "y": 0.34137946162993144,
+        "prompt": "Read the verdict and choose whether to finish, revise the claim, or use it in a grant. For a revision, identify the issue. To start a grant, supply the call text or a readable source, or request a generic concept note.",
+        "kind": "human-review",
+        "color": "#c7e1ee",
+        "responseMode": "optional"
+      },
+      {
+        "id": "research-note",
+        "name": "Deliver the research note",
+        "x": 2.4499980986577676,
+        "y": -0.00038794218490038743,
+        "prompt": "Return research-note.md with the reviewed statement, derivation or counterexample, closest prior work, source locations, review verdict, limitations and next question.",
+        "system": "Write a self-contained technical note for a researcher using the latest reviewed materials and human decision. Begin with what was learned and why it matters. Preserve open and refuted claims and credit the provenance of every result.",
+        "type": 6,
+        "provider": "codex",
+        "readWorkspace": true,
+        "creativity": 60,
+        "color": "#d4e4df",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": ""
+      },
+      {
+        "id": "call",
+        "name": "Assess the funding call",
+        "x": 0.35,
+        "y": 0.94,
+        "prompt": "Use the supplied official text or readable local files. If a URL alone cannot be inspected, request the call text. If coming from research review, carry across the exact verdict on each claim. Return grant/call-assessment.md. Return fit when there is enough evidence to plan the requested assistance, clarify for a material unknown, and stop for a decisive mismatch or a restriction that rules out the requested assistance. An explicitly requested generic concept note can proceed as provisional.",
+        "system": "Identify the funder, scheme and round from the supplied official call and amendments. Record the source, version or access date, and a section reference for each decisive rule. When a link or attachment cannot be read, ask for the relevant call text. Keep unknown rules visible.\n\nCompare the call with the proposed work, applicant, host, partners, requested duration and funding. Check remit, eligibility, deadlines and time zones, allowable costs and funding rates. Extract the actual assessment criteria, weights if given, section limits, attachments, approvals, and any conditions on using AI to prepare the application. Distinguish institutional deadlines from funder deadlines.\n\nReturn a fit decision with its reasons, a table linking each requirement to its source and the evidence still needed, and the smallest questions the applicant or research office must answer. Identify a decisive mismatch immediately. If the user wants a generic concept note before selecting a call, label it accordingly and keep all scheme-specific claims provisional.",
+        "type": 6,
+        "provider": "codex",
+        "readWorkspace": true,
+        "creativity": 60,
+        "color": "#d4e4df",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": ""
+      },
+      {
+        "id": "call-decision",
+        "name": "Does the call fit?",
+        "x": 0.7006219405674988,
+        "y": 0.6418535593587132,
+        "prompt": "",
+        "kind": "if",
+        "outcomeSource": "skill",
+        "color": "#f8df92"
+      },
+      {
+        "id": "call-input",
+        "name": "Clarify the funding brief",
+        "x": 0.7,
+        "y": 1.34,
+        "prompt": "Supply the missing call text, eligibility fact or institutional information. You may request a generic concept note or finish with the current assessment.",
+        "kind": "human-review",
+        "color": "#c7e1ee",
+        "responseMode": "optional"
+      },
+      {
+        "id": "work-plan",
+        "name": "Plan work and resources",
+        "x": 1.139121355184557,
+        "y": 1.3630687408177096,
+        "prompt": "Return grant/work-plan.md and grant/resources.md. Use confirmed or explicitly provisional figures. Carry forward the status of any theoretical claims.",
+        "system": "Use the project evidence and the applicable call requirements. For each aim, state the question, method, responsible role, dependencies, tangible output, timing, and how the team will judge success. Explain what useful knowledge would remain if the main hypothesis failed. Give an alternative for the most consequential delivery risk.\n\nLink each requested resource to an activity. Show quantity, unit, rate, duration, currency, cost basis and source where relevant. Check arithmetic and reconcile totals against the call's treatment of costs, contributions, funding share and cap. Keep unknown rates or contributions as named variables with an owner. Mark unconfirmed staff time, facilities, collaborators and approvals. Distinguish project cost from the amount requested.\n\nReturn the work plan, timeline and cost justification. Explain which decisions could change feasibility and what the applicant or research office must confirm.",
+        "type": 6,
+        "provider": "codex",
+        "readWorkspace": true,
+        "creativity": 60,
+        "color": "#d4e4df",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": ""
+      },
+      {
+        "id": "proposal",
+        "name": "Draft the application",
+        "x": 1.5022247144529666,
+        "y": 0.6613241993861008,
+        "prompt": "Return grant/application.md using the requested sections and grant/completion-list.md for missing inputs. Address prior panel or applicant feedback on revision.",
+        "system": "Use the call's headings, assessment rubric, length limits, audience and allowed form of assistance. For a generic concept note, identify the audience and use a provisional structure. Open with the research problem, who needs the answer, and why the proposed work could resolve it. Develop the argument through aims, methods, feasibility, team capability and intended benefits where the call asks for them.\n\nMap each substantive factual claim to a supplied or inspected source. Preserve the status of theory, pilot results and planned work. Make the path from a project output to a plausible benefit explicit. Use team achievements, partner commitments and cost figures only to the extent documented. Put missing facts in clearly marked placeholders with a specific question for the applicant.\n\nReturn editable section drafts, references and a short completion list. Keep internal notes distinct from text intended for the form. Create only the sections and attachments the brief calls for.",
+        "type": 6,
+        "provider": "codex",
+        "readWorkspace": true,
+        "creativity": 60,
+        "color": "#d4e4df",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": ""
+      },
+      {
+        "id": "panel",
+        "name": "Review against the call",
+        "x": 1.6528202378867214,
+        "y": 1.500903289894076,
+        "prompt": "Return grant/panel-review.md. Summarise the strongest and weakest criteria, any compliance blockers and recommended changes in the message shown to the applicant.",
+        "system": "Read the application as a panel member with only the call and the evidence an assessor would see. For each criterion, point to the passage that answers it, assess its strength, and explain the most consequential objection. Use the funder's scoring scale only when it is available. Check that the research question, method, timeline, outputs and budget describe the same project.\n\nCheck eligibility evidence, mandatory sections, attachments, limits, cost arithmetic, source support, permissions and approvals against the call assessment. Give measured counts where possible, identifying the counting method. Record any check that still needs a human or institutional system. For a generic concept note, identify the checks deferred until a call is selected.\n\nReturn a panel-style assessment and a prioritised revision list. Distinguish substantive weaknesses, correctable drafting issues and missing external decisions. Name the section, proposed change, responsible person or role, and evidence that would close each issue. Finish with the draft's actual readiness for applicant review.",
+        "type": 6,
+        "provider": "codex",
+        "readWorkspace": true,
+        "creativity": 60,
+        "color": "#d4e4df",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": ""
+      },
+      {
+        "id": "grant-review",
+        "name": "Review the grant draft",
+        "x": 2.1,
+        "y": 0.94,
+        "prompt": "Choose whether to keep the reviewed draft, revise its text, or change the work plan and costs. Describe the desired change when revising. The handoff will retain open items.",
+        "kind": "human-review",
+        "color": "#c7e1ee",
+        "responseMode": "optional"
+      },
+      {
+        "id": "grant-pack",
+        "name": "Deliver the grant draft",
+        "x": 2.4499980986577676,
+        "y": 0.9403392713566183,
+        "prompt": "Return grant/handoff.md naming the latest application, work plan, cost justification, panel assessment and outstanding actions. State which sections still need institutional checks or applicant input.",
+        "system": "Prepare a local handoff for the applicant. Label the actual stage of readiness. Preserve the draft reviewed by the applicant. Carry forward unresolved objections and required approvals. Leave submission with the applicant.",
+        "type": 6,
+        "provider": "codex",
+        "readWorkspace": true,
+        "creativity": 60,
+        "color": "#d4e4df",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": ""
+      },
+      {
+        "id": "decision-note",
+        "name": "Record the stopping decision",
+        "x": 0.97,
+        "y": 0.48,
+        "prompt": "Return decision-note.md. Include the decisive source or counterexample, what remains unknown and the specific change that would justify revisiting the question or call.",
+        "system": "Document the decision to stop or defer. Use the latest assessment and any feedback from the researcher. Keep an evidence gap distinguishable from a demonstrated mismatch.",
+        "type": 6,
+        "provider": "codex",
+        "readWorkspace": true,
+        "creativity": 60,
+        "color": "#d4e4df",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": ""
+      }
+    ],
+    "edges": [
+      [
+        "choose",
+        "prior-art",
+        "Investigate a theory question"
+      ],
+      [
+        "choose",
+        "call",
+        "Prepare a grant proposal"
+      ],
+      [
+        "prior-art",
+        "question-decision",
+        ""
+      ],
+      [
+        "question-decision",
+        "claim",
+        "proceed"
+      ],
+      [
+        "question-decision",
+        "question-input",
+        "clarify"
+      ],
+      [
+        "question-decision",
+        "decision-note",
+        "stop"
+      ],
+      [
+        "question-input",
+        "prior-art",
+        "Reassess with my input"
+      ],
+      [
+        "question-input",
+        "decision-note",
+        "Finish with current evidence"
+      ],
+      [
+        "claim",
+        "proof",
+        ""
+      ],
+      [
+        "proof",
+        "proof-check",
+        ""
+      ],
+      [
+        "proof-check",
+        "research-review",
+        ""
+      ],
+      [
+        "research-review",
+        "research-note",
+        "Finish the research note"
+      ],
+      [
+        "research-review",
+        "claim",
+        "Revise the claim or argument",
+        "rewrite"
+      ],
+      [
+        "research-review",
+        "call",
+        "Use this research in a grant"
+      ],
+      [
+        "call",
+        "call-decision",
+        ""
+      ],
+      [
+        "call-decision",
+        "work-plan",
+        "fit"
+      ],
+      [
+        "call-decision",
+        "call-input",
+        "clarify"
+      ],
+      [
+        "call-decision",
+        "decision-note",
+        "stop"
+      ],
+      [
+        "call-input",
+        "call",
+        "Reassess with my input"
+      ],
+      [
+        "call-input",
+        "decision-note",
+        "Finish with current evidence"
+      ],
+      [
+        "work-plan",
+        "proposal",
+        ""
+      ],
+      [
+        "proposal",
+        "panel",
+        ""
+      ],
+      [
+        "panel",
+        "grant-review",
+        ""
+      ],
+      [
+        "grant-review",
+        "grant-pack",
+        "Keep the reviewed draft"
+      ],
+      [
+        "grant-review",
+        "proposal",
+        "Revise application text",
+        "rewrite"
+      ],
+      [
+        "grant-review",
+        "work-plan",
+        "Revise work plan or costs",
+        "rewrite"
+      ]
+    ],
+    "entry": "choose",
+    "max": 100,
+    "initialPrompt": {
+      "x": -0.35,
+      "y": 0.48
+    },
+    "providerDefaults": {
+      "provider": "codex",
+      "localAddress": "http://127.0.0.1:1234/v1",
+      "localModel": "",
+      "codexModel": "gpt-6.2-sol",
+      "reasoningEffort": "high"
+    },
+    "runOptions": {
+      "pauseOnRepeat": true,
+      "browserPreflight": false
+    }
+  },
+  "revision": 3
+}

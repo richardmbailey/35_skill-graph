@@ -3,13 +3,12 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>Skill-graph · Flow studio</title>
+    <title>Skill-graph</title>
     <link rel="stylesheet" href="/style.css" />
   </head>
   <body>
     <header>
       <div class="brand"><canvas data-art="brand"></canvas>Skill-graph</div>
-      <i></i><span class="playground">Flow studio</span>
       <button
         type="button"
         class="runtime"
@@ -58,10 +57,11 @@
         <div class="editor-panes" id="editorPanes">
           <div class="board" id="flowCanvas">
             <div class="bar">
-              <strong><span class="gridmark">⌗</span> Flow canvas</strong>
+              <strong><span class="gridmark" aria-hidden="true">⌗</span> <span id="canvasTitle">Untitled workflow</span></strong>
               <div class="canvas-actions">
                 <span id="counts"></span>
                 <button id="editGoal" type="button">Initial prompt</button>
+                <button id="openWorkflowReview" type="button" aria-haspopup="dialog">Review workflow</button>
                 <button id="returnDraft" type="button" hidden>Return to draft</button>
               </div>
             </div>
@@ -223,6 +223,25 @@
         <input id="copyName" type="text" maxlength="100" required>
         <button class="apply" type="submit">Save copy</button>
         <p id="saveCopyMessage" role="status"></p>
+      </form>
+    </dialog>
+    <dialog id="workflowReviewDialog" aria-labelledby="workflowReviewTitle">
+      <div class="bar"><strong id="workflowReviewTitle">Review workflow</strong></div>
+      <form id="workflowReviewForm" class="form">
+        <p id="workflowReviewMessage" role="status" tabindex="-1"></p>
+        <section id="workflowReviewFocus" hidden></section>
+        <details id="workflowReviewDetails" hidden>
+          <summary>Review details</summary>
+          <ul id="workflowReviewFindings" aria-label="Review findings"></ul>
+        </details>
+        <div id="workflowReviewNameField" hidden>
+          <label for="workflowReviewName">Workflow name</label>
+          <input id="workflowReviewName" type="text" maxlength="100">
+        </div>
+        <div class="review-actions">
+          <button id="dismissWorkflowReview" type="button" autofocus>Close</button>
+          <button id="applyWorkflowReview" class="apply" type="submit" disabled>Save changes</button>
+        </div>
       </form>
     </dialog>
     <dialog id="reviewDialog" aria-labelledby="reviewTitle">

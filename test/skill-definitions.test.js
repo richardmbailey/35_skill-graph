@@ -156,3 +156,25 @@ test("publishes one immutable migration revision and rejects concurrent stale wo
   assert.equal(fresh.revision, 1);
   assert.deepEqual((await readWorkflow(fresh.id)).flow, first.flow);
 });
+
+test("a reviewed stale canvas retains accepted routes for Save as while the newer revision survives", async (t) => {
+  const { saveWorkflow, readWorkflow } = await fixture(t);
+  const { persistReviewedWorkflow } = await import("../public/workflow-review-edits.js");
+  const draft = { skills: ["review","fix","finish"].map(id => ({id})), edges: [["review","fix",""],["review","finish",""]] };
+  const saved = await saveWorkflow("Original", draft);
+  const newer = { ...draft, max: 40 };
+  await saveWorkflow("Original", newer, saved.id, saved.revision);
+  const edits = [{ type:"routeConditions", node:"review", value:[{to:"fix",when:"A fix is feasible"},{to:"finish",when:"Review is complete"}] }];
+  const accepted = structuredClone(draft);
+  accepted.edges[0][2] = edits[0].value[0].when;
+  accepted.edges[1][2] = edits[0].value[1].when;
+  const store = () => saveWorkflow("Original", accepted, saved.id, saved.revision);
+  const rejected = structuredClone(draft);
+  await assert.rejects(persistReviewedWorkflow(rejected, edits, () => Promise.reject(new Error("Unavailable"))), /Unavailable/);
+  assert.deepEqual(rejected, draft);
+  await assert.rejects(persistReviewedWorkflow(draft, edits, store), { category:"workflow-revision" });
+  assert.deepEqual(draft, accepted);
+  assert.deepEqual((await readWorkflow(saved.id)).flow, newer);
+  const copy = await saveWorkflow("Reviewed copy", draft);
+  assert.deepEqual((await readWorkflow(copy.id)).flow, accepted);
+});

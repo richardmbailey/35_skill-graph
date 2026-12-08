@@ -1,3 +1,4 @@
+import { applyWorkflowReviewEdits, persistReviewedWorkflow } from "./workflow-review-edits.js";
 import { skillReference, skillSourceQuery } from "./skill-source.js";
 import { configureSkillLibrary, readSkillLibrary } from "./skill-library.js";
 import { libraryElements } from "./library-elements.js";
@@ -9,6 +10,7 @@ import { graph } from "./graph.js";
 import { fitCanvasAxis, fitCanvasView, maximumZoom, minimumZoom, nextZoom } from "./canvas-geometry.js";
 import { enableLogResize } from "./pane-layout.js";
 import { promptDetails } from "./prompt-view.js";
+import { applyRouteConditions, downstreamOutcomeRoutes, validatedRouteConditions } from "./workflow-routes.js";
 const $ = (s) => document.querySelector(s),
   field = $("#field"),
   canvasWorld = $("#world"),
@@ -120,6 +122,7 @@ function initial() {
   ];
   return {
     skills,
+    reviewSuggested: true,
     boards: [],
     entry: skills[0].id,
     goal: initialPromptTemplate,
@@ -195,6 +198,16 @@ const get = (id) => id === state.initialPrompt.id ? state.initialPrompt : state.
   node = (id) => document.getElementById(id),
   draw = graph($("#wires"));
 const category = (a) => isIfBlock(a) ? roles[ifType][1] : isPromptMessage(a) ? roles[promptType][1] : isHumanReview(a) ? roles[reviewType][1] : usesSkillTools(a) ? "Skill with tool access" : roles[a.type][1];
+function canvasSubtitle(item) {
+  if (item.id === state.entry) return isControlBlock(item) ? "▶ First step" : "▶ First skill";
+  if (isBoard(item)) return item.skills.length + (item.skills.length === 1 ? " skill" : " skills");
+  if (isHumanReview(item)) return "Human decision";
+  if (isIfBlock(item)) return "Choose route";
+  if (isPromptMessage(item)) return "Append text";
+  if (usesSkillTools(item)) return "Tools used";
+  if (item.readWorkspace || item.independentReview) return "Read-only tools";
+  return "No tools used";
+}
 const blockIcon = (a) => isIfBlock(a) ? ifIcon : isPromptMessage(a) ? promptIcon : isHumanReview(a) ? reviewIcon : '<canvas class="sprite"></canvas>';
 function log(tag, message, input, multiline = false, time = new Date()) {
   const row = document.createElement("div");
@@ -255,6 +268,22 @@ function logStepResult(step, nodes) {
   if (step.trials) log("Research trials", step.trials.map((trial) => trial.id + " · " + trial.status).join("\n"), undefined, true, time);
   if (step.reviewerThread) log("Independent review", "Reviewed in a fresh Codex conversation.", undefined, false, time);
   if (step.files.length) log("Files", step.files.join(", "), undefined, false, time);
+  const checks = step.handoff;
+  if (checks) {
+    for (const check of checks.pending.filter(item => item.requestedAt === step.number)) {
+      const reason = check.changed ? "Inputs changed: " + check.changed.join(", ") : "Revision requested";
+      log("Recheck pending", reason + " · " + nodes.get(check.reviewer)?.name +
+        " must assess the revised work.", undefined, true, time);
+    }
+    for (const check of checks.completed) {
+      log("Rechecked", nodes.get(check.reviewer)?.name + " reassessed the request from step " +
+        check.requestedAt + ".", undefined, true, time);
+    }
+    if (!step.next && checks.pending.length) {
+      const names = checks.pending.map(check => nodes.get(check.reviewer)?.name);
+      log("Outstanding checks", names.join(", "), undefined, true, time);
+    }
+  }
   if (step.isolatedTest) {
     const { status, message, output } = step.isolatedTest;
     log("Isolated tests", [status.replaceAll("_", " ") + " · " + message, output].filter(Boolean).join("\n\n"), undefined, true, time);
@@ -381,7 +410,7 @@ function render() {
       (opening ? "" : board ? boardIcon : blockIcon(a)) + "<strong>" +
       escape(a.name) +
       "</strong>" +
-      (opening ? "" : "<small>" + (a.id === state.entry ? (control ? "▶ First step" : "▶ First skill") : board ? a.skills.length + (a.skills.length === 1 ? " connected skill" : " connected skills") : category(a)) + "</small>") +
+      (opening ? "" : "<small>" + canvasSubtitle(a) + "</small>") +
       ["north", "east", "south", "west"]
         .map(
           (p) =>
@@ -392,6 +421,7 @@ function render() {
             '"></button>',
         )
         .join("");
+    n.querySelector("strong").title = a.name;
     if (!opening && !control) art(n.querySelector("canvas"), a.type);
     area.append(n);
     n.onkeydown = (e) => {
@@ -551,6 +581,7 @@ function add(type, p) {
     state.entry ||= a.id;
   }
   selected = a.id;
+  state.reviewSuggested = true;
   tab = "Configure";
   render();
   const element = node(a.id);
@@ -1451,30 +1482,30 @@ async function send(endpoint, body, signal, method = "POST") {
     signal,
   });
   const data = await response.json();
-  if (!response.ok) throw Error(data.error);
+  if (!response.ok) throw Object.assign(Error(data.error), { category: data.category });
   return data;
 }
-function graphDefinition() {
+function graphDefinition(source = state) {
   return {
-    skills: state.skills.map((skill) => sessionSkill(skill, state.providerDefaults)),
-    boards: state.boards,
-    edges: state.edges,
-    entry: state.entry,
-    max: state.max,
-    ...(state.runOptions && { runOptions: state.runOptions }),
+    skills: source.skills.map((skill) => sessionSkill(skill, source.providerDefaults)),
+    boards: source.boards,
+    edges: source.edges,
+    entry: source.entry,
+    max: source.max,
+    ...(source.runOptions && { runOptions: source.runOptions }),
   };
 }
-function workflowDefinition() {
-  const graph = graphDefinition();
+function workflowDefinition(source = state) {
+  const graph = graphDefinition(source);
   return {
     ...graph,
     skills: graph.skills.map((skill, index) => ({
       ...skill,
-      model: state.skills[index].model,
-      reasoningEffort: state.skills[index].reasoningEffort,
+      model: source.skills[index].model,
+      reasoningEffort: source.skills[index].reasoningEffort,
     })),
-    initialPrompt: { x: state.initialPrompt.x, y: state.initialPrompt.y },
-    providerDefaults: state.providerDefaults,
+    initialPrompt: { x: source.initialPrompt.x, y: source.initialPrompt.y },
+    providerDefaults: source.providerDefaults,
   };
 }
 function workflowFingerprint(name, definition) {
@@ -1485,8 +1516,16 @@ function workflowChanged() {
 }
 function syncWorkflowControls(message) {
   const { id, revision } = state.workflow;
+  const title = state.workflow.name.trim() || (archivedView && state.workflowName === undefined ? "Archived workflow" : "Untitled workflow");
+  const heading = $("#canvasTitle");
+  heading.textContent = title;
+  heading.title = title;
   $("#workflowControls").disabled = canvasReadOnly() || workflowBusy;
   $("#reloadWorkflow").disabled = !id;
+  const reviewButton = $("#openWorkflowReview");
+  reviewButton.hidden = canvasReadOnly();
+  reviewButton.disabled = workflowBusy;
+  reviewButton.classList.toggle("review-suggested", state.reviewSuggested === true);
   $("#link").disabled = canvasReadOnly();
   $("#max").disabled = canvasReadOnly();
   $("#returnDraft").hidden = !archivedView;
@@ -1532,13 +1571,13 @@ function showArchivedCanvas(savedRun, id) {
     boards: savedRun.canvasBoards ?? canvasBoards(flow, history),
     initialPrompt: { ...initialPromptNode, ...flow.initialPrompt },
     providerDefaults: { ...defaultProvider, ...flow.providerDefaults },
-    workflow: { id: null, revision: 0, name: "", saved: null },
+    workflow: { id: null, revision: 0, name: typeof flow.workflowName === "string" ? flow.workflowName : "", saved: null },
   };
   boardSession = id;
   selected = state.initialPrompt.id;
   current = null;
   drag = null;
-  $("#workflowName").value = "";
+  $("#workflowName").value = state.workflow.name;
   $("#max").value = state.max;
   $("#msgCount").textContent = history.length + (history.length === 1 ? " step" : " steps");
   setMode("select");
@@ -1602,6 +1641,7 @@ function replaceCanvas(flow, workflow) {
     initialPrompt: { ...initialPromptNode, ...flow.initialPrompt },
     providerDefaults: { ...defaultProvider, ...flow.providerDefaults },
     goal: workflow.id ? "" : initialPromptTemplate,
+    reviewSuggested: !workflow.id,
     workflow,
   };
   workflow.saved = workflowFingerprint(workflow.name, workflowDefinition());
@@ -1650,7 +1690,7 @@ async function openWorkflow(id) {
     syncWorkflowControls(message);
   }
 }
-async function saveNamedWorkflow(name, copy = false) {
+async function saveNamedWorkflow(name, copy = false, review) {
   if (canvasReadOnly() || workflowBusy) return false;
   if (inspectorEdited) {
     $("#ins .apply").click();
@@ -1661,7 +1701,7 @@ async function saveNamedWorkflow(name, copy = false) {
       return false;
     }
   }
-  const flow = workflowDefinition();
+  const flow = review?.flow ?? workflowDefinition();
   const savedFingerprint = workflowFingerprint(name, flow);
   const { id, revision } = state.workflow;
   const updating = id && !copy;
@@ -1669,8 +1709,9 @@ async function saveNamedWorkflow(name, copy = false) {
   syncWorkflowControls("Saving workflow…");
   let message;
   try {
-    const saved = await send(updating ? "/api/workflows/" + encodeURIComponent(id) : "/api/workflows",
+    const publish = () => send(updating ? "/api/workflows/" + encodeURIComponent(id) : "/api/workflows",
       { name, flow, revision }, undefined, updating ? "PUT" : "POST");
+    const saved = review ? await persistReviewedWorkflow(state, review.edits, publish) : await publish();
     state.workflow = { ...saved, name, saved: savedFingerprint };
     $("#workflowName").value = name;
     save();
@@ -1679,6 +1720,16 @@ async function saveNamedWorkflow(name, copy = false) {
   } catch (error) {
     message = error.message;
     if (copy) $("#saveCopyMessage").textContent = message;
+    if (review && error.category === "workflow-revision") {
+      message = "A newer workflow revision already exists. Your selected changes are on the canvas. Save this draft as a copy or close to keep editing.";
+      save();
+      render();
+      inspector();
+      workflowReviewDialog.close();
+      openSaveCopyDialog(message);
+    } else if (review) {
+      workflowReviewMessage.textContent = message;
+    }
     return false;
   } finally {
     workflowBusy = false;
@@ -1701,12 +1752,13 @@ $("#saveWorkflowForm").onsubmit = (event) => {
   event.preventDefault();
   saveNamedWorkflow(state.workflow.name.trim());
 };
-$("#copyWorkflow").onclick = () => {
+function openSaveCopyDialog(message = "") {
   $("#copyName").value = state.workflow.name.trim().slice(0, 95) + (state.workflow.name.trim() ? " copy" : "");
-  $("#saveCopyMessage").textContent = "";
+  $("#saveCopyMessage").textContent = message;
   $("#saveCopyDialog").showModal();
   $("#copyName").select();
-};
+}
+$("#copyWorkflow").onclick = () => openSaveCopyDialog();
 $("#closeSaveCopy").onclick = () => $("#saveCopyDialog").close();
 $("#saveCopyForm").onsubmit = async (event) => {
   event.preventDefault();
@@ -1715,6 +1767,289 @@ $("#saveCopyForm").onsubmit = async (event) => {
     if (await saveNamedWorkflow($("#copyName").value.trim(), true)) $("#saveCopyDialog").close();
   } finally {
     event.submitter.disabled = false;
+  }
+};
+const workflowReviewDialog = $("#workflowReviewDialog"),
+  workflowReviewMessage = $("#workflowReviewMessage"),
+  workflowReviewFindings = $("#workflowReviewFindings"),
+  workflowReviewName = $("#workflowReviewName"),
+  applyWorkflowReview = $("#applyWorkflowReview"),
+  dismissWorkflowReview = $("#dismissWorkflowReview");
+let workflowReview;
+
+function workflowReviewFingerprint(flow = workflowDefinition()) {
+  const { id, revision, name } = state.workflow;
+  return JSON.stringify([id, revision, name, state.goal, flow]);
+}
+
+function workflowReviewProposal(flow, edit) {
+  if (!edit || typeof edit.node !== "string") return;
+  const skill = flow.skills.find(({ id }) => id === edit.node);
+  if (!skill) return;
+  const { type, node, value } = edit;
+  const key = JSON.stringify(type === "removeRoute" ? [type, node, value] : [type, node]);
+  if (type === "routeConditions") {
+    const changes = validatedRouteConditions(skill, flow.edges, value);
+    if (!changes) return;
+    const routes = flow.edges.filter(([from]) => from === node);
+    const describe = edges => edges.map(([, to, label]) =>
+      `${flow.skills.find(s => s.id === to).name} — ${label || "(empty)"}`).join("\n");
+    return { key, edit: { type, node, value: changes }, label: `Arrows from ${skill.name}`,
+      before: describe(routes), after: describe(applyRouteConditions(routes, node, changes)),
+      fillsBlanks: changes.every(({ to }) => !routes.find(edge => edge[1] === to)[2].trim()) };
+  }
+  if (type === "removeRoute" && typeof value === "string") {
+    const routes = flow.edges.filter(([from, to]) => from === node && to === value);
+    const destination = flow.skills.find(({ id }) => id === value);
+    if (routes.length !== 1 || !destination) return;
+    const [, , condition, action] = routes[0];
+    const before = `${skill.name} → ${destination.name}` + (condition ? ` (${condition})` : "") +
+      (action === rewriteRoute ? " · rewrite with feedback" : "");
+    return { key, edit: { type, node, value }, label: "Remove route", before, after: "Route removed" };
+  }
+  if (isControlBlock(skill)) return;
+  if (type === "directions" && typeof value === "string" && value !== skill.prompt) {
+    return { key, edit: { type, node, value }, label: `Step directions for ${skill.name}`, before: skill.prompt, after: value };
+  }
+  if (type === "outputs" && validOutputRequirements(value)) {
+    const files = value.map(({ path, outcome }) => outcome === undefined ? { path } : { path, outcome });
+    const showFiles = (outputs) => outputs.map(({ path, outcome }) => outcome ? `${outcome} => ${path}` : path).join("\n");
+    const before = showFiles(skill.requiredFiles ?? []), after = showFiles(files);
+    if (before !== after) return { key, edit: { type, node, value: files }, label: `Required output files for ${skill.name}`, before, after };
+  }
+  if (type === "readWorkspace" && value === true && !skill.readWorkspace && !skill.independentReview && isCodexProvider(skill.provider) && !usesSkillTools(skill)) {
+    return { key, edit: { type, node, value }, label: `Workspace file access for ${skill.name}`, before: "Off", after: "Read files in the run workspace" };
+  }
+}
+
+function reviewRouteSelectionError(original, updated) {
+  const nodes = new Map(original.skills.map(skill => [skill.id, skill]));
+  const graph = (flow) => {
+    const edges = flow.edges.filter(([from, to]) => nodes.has(from) && nodes.has(to));
+    const next = new Map();
+    for (const [from, id] of edges) {
+      if (!next.has(from)) next.set(from, []);
+      next.get(from).push({ id });
+    }
+    const reachable = new Set();
+    const pending = [flow.entry];
+    while (pending.length) {
+      const id = pending.pop();
+      if (!nodes.has(id) || reachable.has(id)) continue;
+      reachable.add(id);
+      for (const route of next.get(id) ?? []) pending.push(route.id);
+    }
+    return { reachable, outcomes: id => downstreamOutcomeRoutes(next.get(id) ?? [], nodes, edges) };
+  };
+  const before = graph(original), after = graph(updated);
+  for (const id of before.reachable) {
+    const { name } = nodes.get(id);
+    if (!after.reachable.has(id)) return `The selected route removals would make “${name}” unreachable. Deselect a route removal and try again.`;
+    if (isControlBlock(nodes.get(id))) continue;
+    const remaining = after.outcomes(id);
+    const lost = before.outcomes(id).find(({ gate, outcome }) => !remaining.some(branch => branch.gate === gate && branch.outcome === outcome));
+    if (lost) return `The selected route removals would take away the “${lost.outcome}” outcome for “${name}”. Deselect a route removal and try again.`;
+  }
+}
+
+function updateWorkflowReviewControls() {
+  const locked = !workflowReview || workflowReview.saving || workflowReview.stale;
+  const choices = workflowReview?.choices ?? [];
+  for (const { checkbox } of choices) checkbox.disabled = locked;
+  if (workflowReview?.focusToggle) workflowReview.focusToggle.disabled = locked;
+  workflowReviewName.disabled = locked;
+  const selected = choices.filter(choice => choice.checkbox.checked);
+  applyWorkflowReview.hidden = !selected.length;
+  applyWorkflowReview.disabled = locked || !selected.length;
+  applyWorkflowReview.textContent = selected.length && selected.every(choice => choice.edit.type === "routeConditions")
+    ? "Save arrow conditions" : selected.length && selected.every(choice => choice.recommended)
+    ? "Save file checks" : "Save changes";
+}
+
+function showWorkflowReviewFindings(findings, review, focusIndex) {
+  const proposedFields = new Set();
+  for (const [index, finding] of findings.entries()) {
+    if (typeof finding?.title !== "string" || typeof finding.reason !== "string") continue;
+    const item = document.createElement("li");
+    const title = document.createElement("strong"), reason = document.createElement("p");
+    title.textContent = finding.title;
+    reason.textContent = finding.reason;
+    const proposal = workflowReviewProposal(review.flow, finding.edit);
+    if (proposal && !proposedFields.has(proposal.key)) {
+      proposedFields.add(proposal.key);
+      const label = document.createElement("label"), checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      const recommended = finding.recommended === true && proposal.edit.type === "outputs";
+      checkbox.checked = recommended || proposal.fillsBlanks === true;
+      checkbox.onchange = () => {
+        if (index === focusIndex && review.focusToggle) review.focusToggle.checked = checkbox.checked;
+        updateWorkflowReviewControls();
+      };
+      review.choices.push({checkbox, edit:proposal.edit, recommended, index});
+      label.append(checkbox, title);
+      item.append(label, reason);
+      const preview = document.createElement("details"), summary = document.createElement("summary");
+      summary.textContent = proposal.label;
+      preview.append(summary);
+      for (const [heading, text] of [["Current", proposal.before], ["Suggested", proposal.after]]) {
+        const description = document.createElement("span"), value = document.createElement("pre");
+        description.textContent = heading;
+        value.textContent = text || "(empty)";
+        preview.append(description, value);
+      }
+      item.append(preview);
+    } else {
+      item.append(title, reason);
+    }
+    workflowReviewFindings.append(item);
+  }
+}
+
+$("#openWorkflowReview").onclick = async () => {
+  if (canvasReadOnly() || workflowBusy) return;
+  state.reviewSuggested = false;
+  save();
+  if (inspectorEdited) $("#ins .apply").click();
+  workflowReview?.controller.abort();
+  workflowReview = null;
+  workflowReviewFindings.replaceChildren();
+  $("#workflowReviewNameField").hidden = true;
+  workflowReviewName.required = false;
+  workflowReviewName.disabled = true;
+  workflowReviewName.value = "";
+  applyWorkflowReview.disabled = true;
+  workflowReviewMessage.textContent = inspectorEdited
+    ? "Save changes in the Inspector before reviewing the workflow." : "Reviewing the workflow…";
+  $("#workflowReviewFocus").replaceChildren();
+  $("#workflowReviewFocus").hidden = true;
+  $("#workflowReviewDetails").open = false;
+  $("#workflowReviewDetails").hidden = true;
+  applyWorkflowReview.hidden = true;
+  workflowReviewDialog.showModal();
+  if (inspectorEdited) return;
+  const flow = structuredClone(workflowDefinition());
+  const controller = new AbortController();
+  const review = { flow, controller, choices: [], fingerprint: workflowReviewFingerprint(flow) };
+  workflowReview = review;
+  try {
+    const { findings, notice, focus } = await send("/api/workflow-review", {
+      flow: { ...flow, workflowName: state.workflow.name }, ...(hasInitialBrief() && { goal: state.goal }),
+    }, controller.signal);
+    if (!workflowReviewDialog.open || workflowReview !== review) return;
+    if (!Array.isArray(findings)) throw Error("The workflow review returned an invalid result.");
+    showWorkflowReviewFindings(findings, review, focus);
+    const detail = $("#workflowReviewDetails");
+    detail.hidden = findings.length === 0;
+    detail.querySelector("summary").textContent = `Review details (${findings.length})`;
+    const finding = Number.isInteger(focus) ? findings[focus] : undefined;
+    if (finding) {
+      const card = $("#workflowReviewFocus");
+      const heading = document.createElement("strong"), description = document.createElement("p");
+      const choice = review.choices.find(item => item.index === focus);
+      const stepName = review.flow.skills.find(skill => skill.id === choice?.edit.node)?.name;
+      let question = finding.userQuestion;
+      if (choice?.edit.type === "readWorkspace") question = `Should “${stepName}” be able to read the project files?`;
+      if (choice?.edit.type === "removeRoute") {
+        const nextName = review.flow.skills.find(skill => skill.id === choice.edit.value)?.name;
+        question = `Should we remove the shortcut from “${stepName}” to “${nextName}”?`;
+      }
+      heading.textContent = question || finding.title;
+      description.textContent = finding.reason;
+      if (choice?.edit.type === "routeConditions") description.style.whiteSpace = "pre-line";
+      card.append(heading, description);
+      card.hidden = false;
+      if (choice) {
+        const label = document.createElement("label"), toggle = document.createElement("input");
+        toggle.type = "checkbox";
+        toggle.checked = choice.checkbox.checked;
+        toggle.onchange = () => { choice.checkbox.checked = toggle.checked; updateWorkflowReviewControls(); };
+        review.focusToggle = toggle;
+        label.append(toggle, question ? "Yes, include this change" : "Include this change");
+        card.append(label);
+      }
+    }
+    const needsName = review.choices.length > 0 && !state.workflow.name.trim();
+    $("#workflowReviewNameField").hidden = !needsName;
+    workflowReviewName.required = needsName;
+    updateWorkflowReviewControls();
+    const hasNotice = typeof notice === "string" && notice.trim();
+    const fileChecks = review.choices.filter(choice => choice.recommended).length;
+    let summary;
+    if (review.choices.some(choice => choice.edit.type === "routeConditions")) {
+      summary = "Review the suggested arrow conditions and save the choices you want to use.";
+    } else if (fileChecks) {
+      summary = `On ${fileChecks === 1 ? "one handoff" : fileChecks + " handoffs"}, the next step needs a file the previous step already promises to produce. Save the file checks to catch a missing report before work continues.`;
+    } else if (finding) {
+      summary = "The review found something that could affect the result.";
+    } else if (findings.length) {
+      summary = "There are suggestions in the review details.";
+    } else {
+      summary = hasNotice ? "The canvas checks found no issues." : "The review found no issues.";
+    }
+    workflowReviewMessage.textContent = hasNotice ? `${notice} ${summary}` : summary;
+  } catch (error) {
+    if (workflowReviewDialog.open && workflowReview === review && !controller.signal.aborted) {
+      workflowReviewMessage.textContent = "Could not review the workflow. " + error.message;
+    }
+  }
+};
+dismissWorkflowReview.onclick = () => workflowReviewDialog.close();
+workflowReviewDialog.oncancel = (event) => {
+  if (workflowReview?.saving) event.preventDefault();
+};
+workflowReviewDialog.onclose = () => {
+  if (workflowReviewDialog.open) return;
+  workflowReview?.controller.abort();
+  workflowReview = null;
+};
+$("#workflowReviewForm").onsubmit = async (event) => {
+  event.preventDefault();
+  const review = workflowReview;
+  if (!review || review.saving || canvasReadOnly() || workflowBusy) return;
+  if (inspectorEdited || workflowReviewFingerprint() !== review.fingerprint) {
+    review.stale = true;
+    updateWorkflowReviewControls();
+    workflowReviewMessage.textContent = "The workflow changed during review. Dismiss this review and open a new one.";
+    workflowReviewMessage.focus();
+    return;
+  }
+  const name = state.workflow.name.trim() || workflowReviewName.value.trim();
+  if (!name) {
+    workflowReviewMessage.textContent = "Enter a name for the workflow.";
+    workflowReviewName.focus();
+    return;
+  }
+  const edits = review.choices.filter(({ checkbox }) => checkbox.checked).map(({ edit }) => edit);
+  if (!edits.length) return;
+  const draft = { ...state, skills: structuredClone(state.skills) };
+  applyWorkflowReviewEdits(draft, edits);
+  const flow = workflowDefinition(draft);
+  const removals = edits.filter(({ type }) => type === "removeRoute");
+  const retained = { ...review.flow };
+  applyWorkflowReviewEdits(retained, removals);
+  const routeError = removals.length && reviewRouteSelectionError(review.flow, retained);
+  if (routeError) {
+    workflowReviewMessage.textContent = routeError;
+    workflowReviewMessage.focus();
+    return;
+  }
+  review.saving = true;
+  dismissWorkflowReview.disabled = true;
+  updateWorkflowReviewControls();
+  workflowReviewMessage.textContent = "Saving the selected changes…";
+  try {
+    if (await saveNamedWorkflow(name, false, { flow, edits })) {
+      render();
+      inspector();
+      status(`${name} saved with the selected review changes.`);
+      workflowReviewDialog.close();
+    } else if (workflowReviewDialog.open) {
+      workflowReviewMessage.focus();
+    }
+  } finally {
+    review.saving = false;
+    dismissWorkflowReview.disabled = false;
+    updateWorkflowReviewControls();
   }
 };
 function reviewDraftKey(session, step) {
@@ -1866,7 +2201,7 @@ $("#play").onclick = async () => {
       log("Run", "Running the saved workflow.");
     } else {
       $("#msgCount").textContent = "0 steps";
-      const flow = { ...workflowDefinition(), ...graphDefinition(), goal: state.goal };
+      const flow = { ...workflowDefinition(), ...graphDefinition(), goal: state.goal, workflowName: state.workflow.name.trim() };
       if (flow.runOptions?.browserPreflight) status("Checking browser availability");
       session = await send("/api/sessions", flow, signal);
       rememberResume(session.id);
@@ -1906,7 +2241,7 @@ $("#play").onclick = async () => {
       logStepResult(step, nodes);
       next = step.next;
       if (!next) {
-        const end = step.stopReason ?? (step.limited ? "Step limit reached" : "Workflow complete");
+        const end = step.stopReason ?? (step.limited ? "Step limit reached" : step.handoff?.pending.length ? "Finished with outstanding checks" : "Workflow complete");
         status(end);
         log("Run", end);
         clearResume();
@@ -1996,7 +2331,7 @@ $("#archive").onclick = async () => {
               isControlBlock(pending) ? undefined : { session: id, number: savedRun.history.length + 1 });
           } else {
             clearResume();
-            status("Viewing a completed run");
+            status(savedRun.history.at(-1)?.handoff?.pending.length ? "Finished with outstanding checks" : "Viewing a completed run");
           }
           syncWorkflowControls();
           dialog.close();

@@ -1,6 +1,6 @@
 node_modules/
 sessions/
-workflows/
+workflows/.archive/
 memory/
 .DS_Store
 .skill-graph/

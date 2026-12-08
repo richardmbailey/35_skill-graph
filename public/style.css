@@ -53,15 +53,6 @@ canvas[data-art],
 .sprite {
   image-rendering: pixelated;
 }
-header i {
-  height: 21px;
-  width: 1px;
-  background: #565065;
-}
-.playground {
-  color: #d1cbd8;
-  font-size: 15px;
-}
 .runtime {
   margin-left: auto;
   display: inline-flex;
@@ -327,7 +318,26 @@ aside p {
   min-width: 0;
   margin-left: 10px;
 }
-#flowCanvas .bar strong, #editGoal, #returnDraft { white-space: nowrap; }
+#flowCanvas .bar strong, #editGoal, #returnDraft, #openWorkflowReview { white-space: nowrap; }
+#flowCanvas .bar > strong { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+#openWorkflowReview { background:#e3daf5; border:1px solid var(--ink); border-radius:5px; padding:4px 8px; font-weight:bold; }
+#openWorkflowReview.review-suggested:not(:disabled) {
+  box-shadow: 0 0 0 2px rgb(124 94 173 / 24%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  #openWorkflowReview.review-suggested:not(:disabled) {
+    animation: review-pulse 3s ease-in-out infinite;
+  }
+  @keyframes review-pulse {
+    0%, 100% { box-shadow: 0 0 0 0 rgb(124 94 173 / 0%); }
+    50% { box-shadow: 0 0 0 4px rgb(124 94 173 / 28%); }
+  }
+}
+@media (max-width: 460px) {
+  .canvas-actions { flex-wrap:wrap; justify-content:flex-end; gap:4px 8px; }
+  .canvas-actions #counts { display:none; }
+  #flowCanvas .bar { min-height:42px; height:auto; padding-block:5px; }
+}
 #counts {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -392,6 +402,7 @@ aside p {
 }
 .node.control-block { height: 81px; }
 .node strong {
+  flex-shrink: 0;
   font-size: 14px;
   margin-top: 2px;
   padding: 0 5px;
@@ -399,11 +410,18 @@ aside p {
   overflow-wrap: anywhere;
 }
 .node small {
+  flex-shrink: 0;
+  max-width: 95%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font: 10px var(--mono);
   margin-top: 3px;
   color: #5e5465;
 }
 .node canvas {
+  min-height: 0;
+  object-fit: contain;
   width: 48px;
   height: 48px;
 }
@@ -783,10 +801,6 @@ button:disabled {
     padding: 0 12px;
     gap: 10px;
   }
-  .playground,
-  header i {
-    display: none;
-  }
   .brand {
     font-size: 23px;
   }
@@ -807,10 +821,24 @@ button:disabled {
 
 .log-actions { display:flex; align-items:center; gap:10px; }
 #archive, #closeArchives, #closeSaveCopy, #replayRun, #returnDraft { border:1px solid var(--ink); border-radius:4px; background:var(--paper); padding:3px 7px; }
-#archives, #saveCopyDialog, #reviewDialog { width:min(440px,92vw); max-height:75dvh; border:2px solid var(--ink); border-radius:8px; padding:0; background:var(--paper); color:var(--ink); box-shadow:4px 4px var(--ink); }
-#archives::backdrop, #saveCopyDialog::backdrop, #reviewDialog::backdrop { background:#26203680; }
-#reviewDialog { width:min(650px,92vw); max-height:85dvh; }
-#reviewForm { padding:0 16px 16px; }
+#archives, #saveCopyDialog, #reviewDialog, #workflowReviewDialog { width:min(440px,92vw); max-height:75dvh; border:2px solid var(--ink); border-radius:8px; padding:0; background:var(--paper); color:var(--ink); box-shadow:4px 4px var(--ink); }
+#archives::backdrop, #saveCopyDialog::backdrop, #reviewDialog::backdrop, #workflowReviewDialog::backdrop { background:#26203680; }
+#reviewDialog, #workflowReviewDialog { width:min(650px,92vw); max-height:85dvh; }
+#reviewForm, #workflowReviewForm { padding:0 16px 16px; }
+#workflowReviewFindings { list-style:none; margin:0; padding:0; }
+#workflowReviewFindings li { border-top:1px solid #d6cbbb; padding:12px 0; overflow-wrap:anywhere; }
+#workflowReviewFindings label { display:flex; align-items:baseline; gap:8px; margin:0; }
+#workflowReviewFindings label input { flex:none; margin:0; }
+#workflowReviewFindings p { margin:5px 0 0; }
+#workflowReviewFindings details { margin-top:8px; }
+#workflowReviewFindings summary { cursor:pointer; }
+#workflowReviewFindings pre { white-space:pre-wrap; overflow-wrap:anywhere; margin:4px 0 8px; padding:8px; background:#fffaf1; border:1px solid #d6cbbb; border-radius:4px; }
+#workflowReviewMessage { overflow-wrap:anywhere; }
+#workflowReviewFocus { border-left:3px solid var(--ink); padding:4px 12px; margin:12px 0; overflow-wrap:anywhere; }
+#workflowReviewFocus p { margin:5px 0; }
+#workflowReviewFocus label { display:flex; align-items:baseline; gap:8px; }
+#workflowReviewDetails > summary { cursor:pointer; margin:12px 0; }
+#dismissWorkflowReview { border:1px solid var(--ink); border-radius:5px; background:var(--paper); padding:8px 12px; }
 #reviewQuestion { white-space:pre-wrap; overflow-wrap:anywhere; }
 .review-result { max-height:30dvh; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; background:#fffaf2; border:1px solid #c2af9c; border-radius:5px; padding:10px; }
 #reviewFiles, #reviewAuditFiles { overflow-wrap:anywhere; }

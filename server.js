@@ -1,9 +1,12 @@
 import { downstreamOutcomeRoutes, readConnections } from "./run-connections.js";
-import { validOutputRequirements, missingOutputs } from "./public/output-requirements.js";
+import { incomingHandoff, previousRechecks, recheckDirections, routeRechecks, shareableFile } from "./handoffs.js";
+import { reviewWorkflow, workflowReviewSchema } from "./workflow-review.js";
+import { validArtifactPath, validOutputRequirements, missingOutputs } from "./public/output-requirements.js";
 import http from "node:http";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { readFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { open, readFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { guardedRouteSchema, localReply, parseLocalReply, skillOutcomeSchema, stepJsonInstructions } from "./local-model.js";
@@ -33,6 +36,7 @@ import {
 } from "./sessions.js";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
+const instanceId = createHash("sha256").update(root).digest("hex");
 const busy = new Set();
 const schemaPath = path.join(root, "step-schema.json");
 // Reporting menu visibility is optional, including when replaying an archived run offline.
@@ -338,8 +342,8 @@ function latestArtifacts(dir, steps) {
   for (const step of steps) {
     const folder = "step-" + String(step.number).padStart(5, "0");
     // Board posts have their own participant-specific handoff.
-    for (const file of step.files.filter(file => !file.startsWith("board-posts/") && !/^trials\/[^/]+\/[^/]+\/board-posts\//.test(file))) latest.set(file, {
-      path: file, source: path.join(dir, folder, "files", file), text: step.textFiles.includes(file),
+    for (const file of step.files.filter(shareableFile)) latest.set(file, {
+      path: file, step: step.number, digest: step.fileDigests?.[file], source: path.join(dir, folder, "files", file), text: step.textFiles.includes(file),
     });
   }
   return [...latest.values()];
@@ -349,6 +353,32 @@ async function artifactContext(dir, steps) {
   return Promise.all(latestArtifacts(dir, steps).map(async (file) => ({
     path: file.path, content: file.text ? await readFile(file.source, "utf8") : undefined,
   })));
+}
+
+// For a step without file tools, include bounded excerpts of the actual returned
+// text. A partial input is labelled so a reviewer can report missing evidence.
+async function handoffEvidence(files, includeText) {
+  let remaining = 24 * 1024;
+  const entries = [];
+  for (const file of files) {
+    let entry = file.path + " (step " + file.step + ")";
+    if (!includeText(file)) entry += " → " + file.source;
+    else if (!file.text || !remaining) entry += " [contents unavailable in this prompt]";
+    else {
+      const handle = await open(file.source, "r");
+      try {
+        const buffer = Buffer.alloc(Math.min(remaining, 8192));
+        const {bytesRead} = await handle.read(buffer, 0, buffer.length, 0);
+        remaining -= bytesRead;
+        const partial = (await handle.stat()).size > bytesRead;
+        entry += (partial ? " [excerpt]" : "") + "\n" + buffer.subarray(0, bytesRead).toString("utf8");
+      } finally {
+        await handle.close();
+      }
+    }
+    entries.push(entry);
+  }
+  return entries.join("\n");
 }
 
 async function step(dir, expected, signal, review) {
@@ -369,10 +399,14 @@ async function step(dir, expected, signal, review) {
   const manifest = await readConnections(dir, flow);
   const connection = manifest.nodes[cursor];
   const { routes, branches } = connection;
-  function finish(reply, next, decision = {}, archivedExecuteBits) {
+  const artifacts = latestArtifacts(dir, history);
+  const byPath = new Map(artifacts.map(file => [file.path, file]));
+  const input = incomingHandoff(nodes, history, skill, artifacts, previousRechecks(flow, nodes, history));
+  const recheckNote = recheckDirections(input, nodes, history, skill.independentReview);
+  async function finish(reply, next, decision = {}, archivedExecuteBits) {
     signal.throwIfAborted();
     const limited = Boolean(next && number >= flow.max);
-    return saveStep(dir, {
+    const record = {
       number,
       skill: cursor,
       name: skill.name,
@@ -382,7 +416,23 @@ async function step(dir, expected, signal, review) {
       limited,
       thread,
       ...decision,
-    }, reply, archivedExecuteBits);
+    };
+    const changed = [];
+    const digests = new Map();
+    for (const file of reply.files) {
+      if (!file || !validArtifactPath(file.path) || typeof file.content !== "string" ||
+          !["utf8", "base64"].includes(file.encoding)) throw runError("output", "Invalid returned artifact.");
+      if (!shareableFile(file.path)) continue;
+      const digest = createHash("sha256").update(Buffer.from(file.content, file.encoding)).digest("hex");
+      digests.set(file.path, digest);
+      const old = byPath.get(file.path);
+      if (old && digest !== (old.digest ?? createHash("sha256").update(await readFile(old.source)).digest("hex")))
+        changed.push(file.path);
+    }
+    record.fileDigests = Object.fromEntries(digests);
+    record.handoff = routeRechecks(flow, nodes, history, record, next, input, changed);
+    signal.throwIfAborted();
+    return saveStep(dir, record, reply, archivedExecuteBits);
   }
   if (isHumanReview(skill)) {
     const options = routes.map(({ id, name, when, rewrite }) => ({
@@ -565,6 +615,23 @@ async function step(dir, expected, signal, review) {
       ...(!skill.independentReview && lastBlocker ? [`The preceding visit to this block chose ${nodes.get(lastBlocker.next)?.name ?? "a repair route"} for blocker “${lastBlocker.blocker}”.`] : []),
     ] : []),
   ];
+  if (branches.some(branch => nodes.get(branch.to)?.parallelTrials) || routes.some(route => nodes.get(route.id)?.parallelTrials)) {
+    sections.push("When planning parallel trials, give each worker a self-contained assignment. " +
+      "An optional inputFiles array on a trial selects its inputs by exact relative path from the returned evidence. " +
+      "On revisions, schedule only the trials affected by the finding or by changed inputs. Prior trial reports remain available for synthesis.");
+  }
+  if (input.fromStep) {
+    const route = flow.edges.find(edge => edge[0] === input.from && edge[1] === cursor);
+    sections.push("Incoming handoff from " + nodes.get(input.from).name + " (step " + input.fromStep + ")" +
+      (route?.[2] ? "\nSelected route: " + route[2] : ""));
+  }
+  if (recheckNote) sections.push(recheckNote);
+  if (input.inputs.length) {
+    const files = input.inputs.map(({path}) => byPath.get(path));
+    sections.push("Evidence handed to this step (latest returned versions)\n" +
+      await handoffEvidence(files, file => !nativeSkill && !skill.readWorkspace && !skill.independentReview &&
+        (skill.prompt.includes(file.path) || input.rechecks.length > 0)));
+  }
   for (const board of boards ?? []) sections.push(
     `Connected message board: ${board.name}\n${board.context}\nTo post a finding for connected skills, return a UTF-8 file board-posts/${board.id}.md with the new note.\n`,
   );
@@ -754,6 +821,8 @@ const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, "http://localhost");
     const p = url.pathname;
+    if (req.method === "GET" && p === "/api/instance")
+      return json(200, { app: "skill-graph", id: instanceId });
     if (req.method === "GET" && p === "/api/skill-library")
       return json(200, await librarySettings());
     if (req.method === "GET" && p === "/api/skills")
@@ -806,7 +875,7 @@ const server = http.createServer(async (req, res) => {
     const updatingWorkflow = req.method === "PUT" && p.startsWith("/api/workflows/");
     const replay = req.method === "POST" && p.match(/^\/api\/sessions\/([^/]+)\/replay$/);
     const libraryAction = req.method === "POST" && p.match(/^\/api\/skill-library\/(settings|refresh|create)$/)?.[1];
-    if (updatingWorkflow || replay || libraryAction || (req.method === "POST" && ["/api/sessions", "/api/step", "/api/workflows", "/api/normalize-workflow"].includes(p))) {
+    if (updatingWorkflow || replay || libraryAction || (req.method === "POST" && ["/api/sessions", "/api/step", "/api/workflows", "/api/normalize-workflow", "/api/workflow-review"].includes(p))) {
       if (
         !req.headers["content-type"]?.startsWith("application/json") ||
         (req.headers.origin &&
@@ -823,6 +892,29 @@ const server = http.createServer(async (req, res) => {
         chunks.push(chunk);
       }
       const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      if (p === "/api/workflow-review") {
+        const flow = body?.flow;
+        if (!flow) throw invalid("Supply a workflow to review.");
+        if (flow.providerDefaults?.codexModel && !validModelId(flow.providerDefaults.codexModel))
+          throw invalid("Enter a valid default Codex model ID.");
+        if (flow?.providerDefaults?.reasoningEffort && !reasoningEfforts.includes(flow.providerDefaults.reasoningEffort))
+          throw invalid("Choose a supported Codex reasoning effort.");
+        if (body.goal !== undefined && typeof body.goal !== "string") throw invalid("Supply a text brief.");
+        const controller = new AbortController();
+        res.on("close", () => { if (!res.writableEnded) controller.abort(); });
+        const reviewer = {provider: "codex", model: flow.providerDefaults?.codexModel,
+          reasoningEffort: flow.providerDefaults?.reasoningEffort};
+        return json(200, await reviewWorkflow(flow, body.goal ?? "", async prompt => {
+          const scratch = await mkdtemp(path.join(tmpdir(), "skill-graph-review-"));
+          try {
+            const {reply} = await codexStep(scratch, null, reviewer, prompt, controller.signal,
+              {freshContext: true, outputSchema: workflowReviewSchema});
+            return reply;
+          } finally {
+            await rm(scratch, {recursive:true, force:true});
+          }
+        }));
+      }
       if (libraryAction === "settings") return json(200, await updateLibrarySettings(body));
       if (libraryAction === "refresh") return json(200, await refreshLibrary(body));
       if (libraryAction === "create") return json(201, await createLibrarySkill(body));
@@ -931,8 +1023,40 @@ const server = http.createServer(async (req, res) => {
       });
   }
 });
-server.listen(
-  Number(process.env.PORT || 3001),
-  process.env.HOST || "127.0.0.1",
-  () => console.log("Skill-graph listening on " + server.address().port),
-);
+const openOnMac = process.platform === "darwin" && process.argv.includes("--open");
+const host = openOnMac ? "127.0.0.1" : process.env.HOST || "127.0.0.1";
+const initialPort = Number(process.env.PORT || 3001);
+let port = initialPort;
+
+function openApp(port) {
+  const url = "http://127.0.0.1:" + port;
+  console.log("Opening Skill-graph at " + url);
+  const opener = spawn("open", [url], { stdio: "ignore" });
+  opener.on("error", () => console.error("Open " + url + " in your browser."));
+  opener.on("exit", code => {
+    if (code) console.error("Open " + url + " in your browser.");
+  });
+}
+
+if (openOnMac) {
+  server.on("error", async error => {
+    if (error.code !== "EADDRINUSE") throw error;
+    // Reopen this project's app. A different checkout has separate workflows.
+    const instance = await fetch("http://127.0.0.1:" + port + "/api/instance", {
+      signal: AbortSignal.timeout(1500), redirect: "error",
+    }).then(response => response.ok && response.json()).catch(() => null);
+    if (instance?.app === "skill-graph" && instance.id === instanceId) return openApp(port);
+    if (port >= Math.min(initialPort + 10, 65535)) {
+      console.error("No free local port found. Set PORT to another port and launch again.");
+      process.exitCode = 1;
+      return;
+    }
+    server.listen(++port, host);
+  });
+}
+server.once("listening", () => {
+  const boundPort = server.address().port;
+  console.log("Skill-graph listening on " + boundPort);
+  if (openOnMac) openApp(boundPort);
+});
+server.listen(port, host);

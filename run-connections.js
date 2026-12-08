@@ -1,25 +1,10 @@
 import { readFile, writeFile, rename, rm } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { isControlBlock, isPromptMessage, usesSkillOutcome, rewriteRoute } from "./public/provider-config.js";
+import { isControlBlock, rewriteRoute } from "./public/provider-config.js";
+import { downstreamOutcomeRoutes } from "./public/workflow-routes.js";
 
-export function downstreamOutcomeRoutes(routes, nodes, edges) {
-  const outcomes = new Map();
-  for (const { id } of routes) {
-    let target = id;
-    const seen = new Set();
-    while (isPromptMessage(nodes.get(target)) && !seen.has(target)) {
-      seen.add(target);
-      target = edges.find(([from]) => from === target)?.[1];
-    }
-    if (usesSkillOutcome(nodes.get(target))) {
-      for (const [from, to, outcome] of edges) {
-        if (from === target) outcomes.set(JSON.stringify([from, to, outcome]), { gate: from, outcome, to, name: nodes.get(to).name });
-      }
-    }
-  }
-  return [...outcomes.values()];
-}
+export { downstreamOutcomeRoutes };
 
 export function scanGraph(flow) {
   const nodes = new Map(flow.skills.map(s => [s.id, s]));

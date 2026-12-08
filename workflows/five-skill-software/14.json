@@ -1,0 +1,166 @@
+{
+  "name": "Simple software workflow",
+  "flow": {
+    "skills": [
+      {
+        "id": "17b6c75f-070f-4ead-8ce3-18154d4e7489",
+        "type": 6,
+        "name": "rb-create-implementation-plan",
+        "color": "#d4e4df",
+        "prompt": "Read the initial prompt. Write a concise implementation plan in plan.md. Identify the deliverable, acceptance criteria, edge cases and checks to run. Record any assumptions needed to proceed. Leave implementation for the next step.",
+        "x": 0.4869095834087473,
+        "y": 0.053329218218846626,
+        "creativity": 60,
+        "model": "",
+        "provider": "codex",
+        "librarySkill": "rb-create-implementation-plan",
+        "usesTools": true,
+        "requiredFiles": [
+          {
+            "path": "plan.md"
+          }
+        ]
+      },
+      {
+        "id": "f0baf9d8-e46b-4dde-a477-d4432a1ced89",
+        "type": 6,
+        "name": "rb-implement-with-tests",
+        "color": "#d4e4df",
+        "prompt": "Read plan.md and the initial prompt. Implement the agreed software in the shared workspace and run proportionate automated checks. Write build-notes.md with the files changed, the commands and results, and anything still unresolved. Leave the source and the checks in the workspace for review.",
+        "x": 0.9247876070656688,
+        "y": 0.054560851037476744,
+        "creativity": 60,
+        "model": "",
+        "provider": "codex",
+        "librarySkill": "rb-implement-with-tests",
+        "usesTools": true,
+        "requiredFiles": [
+          {
+            "path": "build-notes.md"
+          }
+        ]
+      },
+      {
+        "id": "ce628a82-50f1-4bc0-ba4a-62d0fe59e086",
+        "type": 6,
+        "name": "rb-review-pr-or-diff",
+        "color": "#d4e4df",
+        "prompt": "Read plan.md, build-notes.md and the candidate source. Review the changes against the initial prompt and plan. For a new project, review against an empty baseline. Write review.md with evidence for any findings and concrete cases for the Test step. Keep the candidate unchanged during review.",
+        "x": 0.9233807565264144,
+        "y": 0.7374207444090246,
+        "creativity": 60,
+        "model": "",
+        "provider": "codex",
+        "librarySkill": "rb-review-pr-or-diff",
+        "usesTools": true,
+        "requiredFiles": [
+          {
+            "path": "review.md"
+          }
+        ]
+      },
+      {
+        "id": "c8a5108a-416a-40f4-b8c1-7e3b21818577",
+        "type": 6,
+        "name": "rb-build-test-suite",
+        "color": "#d4e4df",
+        "prompt": "Read review.md, plan.md and the current source. Run the relevant existing checks. Add focused tests for important gaps from the review and fix demonstrated defects where the initial prompt authorizes it. Keep the builder's work in this session. Whenever you create or extend the suite, invoke a separate rb-audit-test-suite agent with a fresh task packet. Follow the installed skill's audit and repair procedure through review of the exact final candidate. Write test-results.md with the exact commands, outcomes, scope of verification and outstanding checks. If the required audit cannot finish, record verification as incomplete and name the blocker.",
+        "x": 0.47633955188126825,
+        "y": 0.7403568849037852,
+        "creativity": 60,
+        "model": "",
+        "provider": "codex",
+        "librarySkill": "rb-build-test-suite",
+        "usesTools": true,
+        "requiredFiles": [
+          {
+            "path": "test-results.md"
+          }
+        ]
+      },
+      {
+        "id": "e8317017-c244-42ea-a443-5bef68614810",
+        "type": 6,
+        "name": "rb-end-session",
+        "color": "#d4e4df",
+        "prompt": "Read test-results.md and verify that the final files match the tested candidate. Return the requested deliverables in files so they appear in the run archive. Give a concise handoff with how to use the result, what passed, and any remaining limitations. Keep working notes in the shared workspace. Read the latest delivery-review.md and lead the user-facing handoff with its final status and the practical effect of any unresolved issue. Include the decision note in the handoff. For a blocked result, identify unfinished work and what would unblock it; label any candidate files as incomplete.",
+        "x": 0.05217158986861998,
+        "y": 0.44140948607234937,
+        "creativity": 60,
+        "model": "",
+        "provider": "codex",
+        "librarySkill": "rb-end-session",
+        "usesTools": true
+      },
+      {
+        "id": "c12cf7f7-e09d-4b0d-b7eb-2d68b5beadf4",
+        "name": "Review",
+        "color": "#ffbfd2",
+        "x": 0.47490006261578266,
+        "y": 0.4242946472440438,
+        "type": 2,
+        "prompt": "Review the candidate against the original brief and plan.md using review.md and test-results.md. On a return visit, consult the previous delivery-review.md and the latest build notes. Return delivery-review.md on every route. Start it with Rework requested, Verified, Delivered with limitations, or Blocked. Address actionable findings to Implementation and send final decisions to the handoff step.",
+        "librarySkill": "review",
+        "creativity": 60,
+        "provider": "codex",
+        "localAddress": "http://127.0.0.1:1234/v1",
+        "localModel": "",
+        "providerMode": "default",
+        "codexLocalProvider": "ollama",
+        "codexLocalModel": "",
+        "model": "",
+        "readWorkspace": true,
+        "requiredFiles": [
+          {
+            "path": "delivery-review.md"
+          }
+        ]
+      }
+    ],
+    "edges": [
+      [
+        "17b6c75f-070f-4ead-8ce3-18154d4e7489",
+        "f0baf9d8-e46b-4dde-a477-d4432a1ced89",
+        ""
+      ],
+      [
+        "f0baf9d8-e46b-4dde-a477-d4432a1ced89",
+        "ce628a82-50f1-4bc0-ba4a-62d0fe59e086",
+        ""
+      ],
+      [
+        "ce628a82-50f1-4bc0-ba4a-62d0fe59e086",
+        "c8a5108a-416a-40f4-b8c1-7e3b21818577",
+        ""
+      ],
+      [
+        "c8a5108a-416a-40f4-b8c1-7e3b21818577",
+        "c12cf7f7-e09d-4b0d-b7eb-2d68b5beadf4",
+        ""
+      ],
+      [
+        "c12cf7f7-e09d-4b0d-b7eb-2d68b5beadf4",
+        "e8317017-c244-42ea-a443-5bef68614810",
+        "The review has reached a final decision: verified, delivered with limitations, or blocked. Report that status to the user."
+      ],
+      [
+        "c12cf7f7-e09d-4b0d-b7eb-2d68b5beadf4",
+        "f0baf9d8-e46b-4dde-a477-d4432a1ced89",
+        "A specific feasible repair or check can materially improve the result. For a recurring issue, there is a different feasible action to try."
+      ]
+    ],
+    "entry": "17b6c75f-070f-4ead-8ce3-18154d4e7489",
+    "max": 50,
+    "initialPrompt": {
+      "x": 0.06491633040904542,
+      "y": 0.008736439093280559
+    },
+    "providerDefaults": {
+      "provider": "codex",
+      "localAddress": "http://127.0.0.1:1234/v1",
+      "localModel": ""
+    },
+    "boards": []
+  },
+  "revision": 14
+}

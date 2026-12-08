@@ -4,7 +4,10 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "setup": "npm install --no-save --prefer-offline --no-audit --no-fund",
+    "prestart": "npm run setup",
     "start": "node server.js",
+    "predev": "npm run setup",
     "dev": "node server.js",
     "test": "node --test test/*.test.js"
   },

@@ -230,3 +230,23 @@ test("workers receive their assigned outputs and disconnected workers get no pee
   assert.deepEqual(results.records.map(r => r.status), ["completed", "failed"]);
   assert.match(results.summary, /Missing required trial files: result.txt/);
 });
+
+test("parallel assignments can select different archived input versions without using a board", async t => {
+  const args = await fixture(t);
+  const data = path.join(path.dirname(args.evidence[0]), "data.csv");
+  await writeFile(data, "3,4");
+  const evidence = [...args.evidence, data];
+  const trials = plan.trials.map((trial, i) => ({...trial, inputFiles:[path.basename(evidence[i])]}));
+  const run = options => runResearchTrials({...args, boards:[], plan:{trials}, evidence, ...options});
+  const result = await run({async runWorker(workspace, prompt, signal, id) {
+    const index = trials.findIndex(trial => trial.id === id);
+    assert.ok(prompt.includes(evidence[index]));
+    assert.ok(!prompt.includes(evidence[1 - index]));
+    return workerReply(id);
+  }});
+  assert.deepEqual(result.records.map(trial => trial.status), ["completed","completed"]);
+  const manifest = JSON.parse(await readFile(path.join(args.dir,"trials","step-00007","connections.json"),"utf8"));
+  assert.deepEqual(manifest.workers.map(worker => worker.inputs), evidence.map(file => [file]));
+  await assert.rejects(run({plan:{trials:[{...trials[0],inputFiles:["absent.csv"]}]},
+    runWorker() {assert.fail("unexpected worker");}}), /missing: absent.csv/);
+});

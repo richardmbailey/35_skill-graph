@@ -76,7 +76,7 @@ export async function saveWorkflow(name, flow, id, expectedRevision) {
     await writeRevision(path.join(root, id + ".json"), { name, flow: definition, revision: 1 });
     return { id, revision: 1 };
   }
-  const conflict = () => Object.assign(new Error("A newer revision was saved. Reload it, or use Save as to keep your changes separately."), { status: 409 });
+  const conflict = () => Object.assign(new Error("A newer revision was saved. Reload it, or use Save as to keep your changes separately."), { status: 409, category: "workflow-revision" });
   const current = await readLatestRevision(id);
   if (current.revision !== expectedRevision) throw conflict();
   const revision = current.revision + 1;

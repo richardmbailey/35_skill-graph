@@ -9,6 +9,7 @@ const frontmatter = /^---\r?\n[\s\S]*?\r?\n---\r?\n/;
 
 // These are exact bodies of previously bundled skills still embedded in older workflows.
 const earlierBodies = new Map([
+  ["bfe0677e6a0fef34136e46875a233ccc9fd26ffa7ab41c4046d7d439f9d0b20f", "review"],
   ["5dd247b687db914ef95961ab7b40c5fb24dbb6e46afed9f5877b2904f03dc387", "interpret-research-results"],
   ["1b7b129815c8f0858c0f3343a028f6c1562d96ed5fd15bfaa4b537b3162f86e7", "challenge-research-results"],
 ]);

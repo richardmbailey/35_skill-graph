@@ -6,27 +6,24 @@ Skill-graph is a local web app for building and running AI workflows. Each skill
 
 | Workflow | What it does |
 | --- | --- |
-| Five-skill software workflow | Plans, builds, reviews, tests and hands off a small software project. |
+| Simple software workflow | Plans, builds, reviews, tests and hands off a small software project. |
 | Software development with review loops | Adds human review and sends work back for repair when checks fail. |
 | General Research | Checks prior work, runs parallel trials and asks independent reviewers to challenge the findings and manuscript. |
 | Theoretical research and grant writing | Develops and reviews a theoretical argument or drafts an application for a funding call. |
 
 ## Run on your Mac
 
-Install Node.js 20.3 or newer, then start the app from the project folder.
+Double-click **Start Skill-graph.command** in the project folder. It uses an existing Node.js 20.3+ and npm, or downloads a verified private copy into the project. It installs the app’s packages and opens Skill-graph in your browser. Keep the Terminal window open while you work.
 
-```sh
-npm ci
-npm start
-```
-
-Open [Skill-graph in your browser](http://127.0.0.1:3001). To use Codex, install the Codex CLI and run `codex login`.
+For AI workflows, accept the launcher’s Codex setup prompt and complete the browser sign-in. You can skip this to explore the app or use a local provider. If you already have Node.js and npm, you can also run `npm start` and open [Skill-graph](http://127.0.0.1:3001).
 
 1. Open **Workflows** and choose an example. All four include the skills they need.
 2. Select **Initial prompt** and describe the result you want.
 3. Choose your provider in **App options**, then select **Run workflow**. Keep the tab open to watch the steps run.
 
-Open **Archives** to review a run or download its files.
+After wiring the canvas, select **Review workflow**. Where a step branches, Codex can suggest when each arrow should be taken using your goal and the connected steps. Preview the conditions and select **Save arrow conditions** or **Save changes**. The review also checks the files passed between steps. Open **Review details** to see all suggestions.
+
+During a run, Skill-graph passes returned evidence between steps and records which version each step received. The execution log shows when a revision needs another check and when the reviewer has reassessed it. Open **Archives** to inspect the prompts or download the files.
 
 <details>
 <summary>Isolated live tests</summary>
