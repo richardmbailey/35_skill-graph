@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { constants } from "node:fs";
 import { access, mkdir, mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
+import { isolatedManifest, runIsolatedTests } from "./isolated-tests.js";
 
 const marker = "skill-graph-browser-ready";
 export const workspaceSandboxConfig = [
@@ -9,12 +10,48 @@ export const workspaceSandboxConfig = [
   "-c", "sandbox_workspace_write.writable_roots=[]",
 ];
 
-export async function checkBrowser(workspace, signal) {
+async function checkIsolatedBrowser(signal) {
+  const runner = "isolated";
+  if (!process.env.SKILL_GRAPH_ISOLATED_TEST_IMAGE)
+    return { runner, status: "unavailable", message: "Browser check unavailable. On macOS, configure the isolated test runner to check Chromium. See “Isolated live tests” in the README." };
+
+  const entry = "browser-preflight.cjs";
+  const content = `const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const { chromium } = require("playwright");
+test("render a local page", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent("<p id='result'></p><script>document.querySelector('p').textContent = 'ready'</script>");
+    assert.equal(await page.locator("#result").innerText(), "ready");
+    console.log("${marker}");
+  } finally {
+    await browser.close();
+  }
+});`;
+  const result = await runIsolatedTests([
+    { path: isolatedManifest, encoding: "utf8", content: JSON.stringify({entry, files: [entry]}) },
+    { path: entry, encoding: "utf8", content },
+  ], signal);
+  const identity = {runner, image: result.image};
+  if (result.status === "passed" && result.output.includes(marker))
+    return {...identity, status: "passed", message: "Chromium rendered a local page in the isolated Docker test runner. Use that runner for browser tests."};
+  if (result.status === "blocked")
+    return {...identity, status: "unavailable", message: "Isolated browser check unavailable. " + result.message};
+  return {...identity, status: "failed", message: "Chromium did not confirm rendering the test page in the isolated Docker test runner."};
+}
+
+export async function checkBrowser(workspace, signal, platform = process.platform) {
+  if (platform === "darwin" && !process.env.SKILL_GRAPH_CHROME_BIN)
+    return checkIsolatedBrowser(signal);
+  return {runner: "codex", ...await checkCodexBrowser(workspace, signal)};
+}
+
+async function checkCodexBrowser(workspace, signal) {
   const candidates = process.env.SKILL_GRAPH_CHROME_BIN
     ? [process.env.SKILL_GRAPH_CHROME_BIN]
     : [
-      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-      "/Applications/Chromium.app/Contents/MacOS/Chromium",
       "/usr/bin/google-chrome",
       "/usr/bin/chromium",
     ];
@@ -52,15 +89,17 @@ export async function checkBrowser(workspace, signal) {
       signal?.addEventListener("abort", abort, { once: true });
       if (signal?.aborted) abort();
       child.stdout.on("data", (chunk) => { output = (output + chunk).slice(-4096); });
-      child.on("error", () => {});
-      child.on("close", (code) => {
+      let launchError;
+      child.on("error", error => { launchError = error; });
+      child.on("close", (code, exitSignal) => {
         clearTimeout(timer);
         signal?.removeEventListener("abort", abort);
         if (interrupted) resolve({ status: "cancelled", message: "Browser launch check cancelled." });
         else if (timedOut) resolve({ status: "failed", message: "Chrome did not finish the launch check within 12 seconds in the Codex workspace sandbox." });
         else if (code === 0 && output.includes(`<p>${marker}</p>`))
           resolve({ status: "passed", message: "Chrome loaded a test page in the Codex workspace sandbox." });
-        else resolve({ status: "failed", message: "Chrome could not load a test page in the Codex workspace sandbox. Use browser evidence from a working runner if this task requires it." });
+        else if (launchError) resolve({ status: "unavailable", message: "Could not start Codex for the browser check (" + (launchError.code || "launch error") + "). Check the Codex CLI installation." });
+        else resolve({ status: "failed", message: "Chrome did not confirm loading the page in the Codex workspace sandbox (" + (exitSignal || "exit " + code) + ")." });
       });
     });
   } finally {

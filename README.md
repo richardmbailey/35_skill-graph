@@ -77,7 +77,9 @@ The **Initial prompt** opens a Codex session. Each Codex skill is applied as a n
 
 **App options** selects a default provider for skills in the project’s `skills/` folder. Those nodes can also choose a Codex model or an OpenAI-compatible local endpoint. Local model steps receive the initial prompt, stored run history, and files. The backend uses the supplied model ID or the first model listed by the server. A local-only workflow needs no Codex sign-in.
 
-Set the default Codex model and reasoning effort in **App options**. Skill-graph records the settings with the run. You can also opt in to a Chrome launch check before the first step. That check runs in a Codex workspace sandbox and reports the result before planning begins. Set `SKILL_GRAPH_CHROME_BIN` if your installed Chrome or Chromium is in a different location.
+Set the default Codex model and reasoning effort in **App options**. Enable **Check browser availability before the first step** to record a browser check in the execution log, archive and planning prompt. On macOS, the check renders a local page in the isolated Chromium runner described below. If the runner is unconfigured, the log gives setup guidance and the workflow continues. Ordinary workflows can run with this option off.
+
+On Linux the check launches Chrome or Chromium in the Codex workspace sandbox. Setting `SKILL_GRAPH_CHROME_BIN` explicitly selects that sandbox check on any platform. Desktop Chrome can abort during macOS application registration inside this sandbox. The Mac default avoids launching it there. [Codex issue #30043](https://github.com/openai/codex/issues/30043)
 
 ### Isolated live tests
 

@@ -1867,7 +1867,7 @@ $("#play").onclick = async () => {
     } else {
       $("#msgCount").textContent = "0 steps";
       const flow = { ...workflowDefinition(), ...graphDefinition(), goal: state.goal };
-      if (flow.runOptions?.browserPreflight) status("Checking Chrome launch");
+      if (flow.runOptions?.browserPreflight) status("Checking browser availability");
       session = await send("/api/sessions", flow, signal);
       rememberResume(session.id);
       boardSession = session.id;
