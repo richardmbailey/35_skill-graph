@@ -1338,22 +1338,25 @@ test("hidden skills and elements are reported and still run through to completio
 
 test("shipped workflows open and capture their skills before any import", async t => {
   const {base, dir, post, log} = await startTestServer(t, {importExamples:false});
-  const {listWorkflows, readWorkflow} = await import("../workflows.js");
-  const ids = new Set(["general-research", "theoretical-research-and-grants",
-    "aefc8867-4811-46a3-8eb4-ad53461b71a4", "6c753818-7fa1-4534-9c83-64295fa0ad07",
-    "0b499185-896e-4c30-9ee0-61074d3d4862"]);
-  await mkdir(path.join(dir,"workflows"));
-  for (const {id} of await listWorkflows()) {
-    if (!ids.has(id)) continue;
-    const saved = await readWorkflow(id);
-    await writeFile(path.join(dir,"workflows",id+".json"),JSON.stringify({...saved,revision:1}));
+  const examples = [
+    {id:"five-skill-software", name:"Five-skill software workflow", revision:2},
+    {id:"general-research", name:"General Research", revision:11},
+    {id:"aefc8867-4811-46a3-8eb4-ad53461b71a4", name:"Software development with review loops", revision:8},
+    {id:"theoretical-research-and-grants", name:"Theoretical research and grant writing", revision:7},
+  ];
+  // Use the shipped revisions even if the developer has saved newer personal edits.
+  for (const {id,revision} of examples) {
+    await mkdir(path.join(dir,"workflows",id), {recursive:true});
+    for (const file of [id+".json", path.join(id, revision+".json")]) {
+      await cp(path.join(project,"workflows",file), path.join(dir,"workflows",file));
+    }
   }
   const settings = await fetch(base+"/api/skill-library").then(r=>r.json());
   assert.ok(settings.skills.some(s=>s.id==="conduct-research" && s.toolAccess));
   const hidden = await post("/api/skill-library/settings",{hidden:["conduct-research"],excluded:["conduct-research"]});
   assert.equal(hidden.status,200,await hidden.text());
   const shelf = await fetch(base+"/api/workflows").then(r=>r.json());
-  assert.equal(shelf.workflows.length,ids.size);
+  assert.deepEqual(shelf.workflows,examples);
   for (const {id} of shelf.workflows) {
     const {flow} = await fetch(base+"/api/workflows/"+id).then(r=>r.json());
     assert.ok(flow.skills.every(node=>!node.skillPath));

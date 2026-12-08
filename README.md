@@ -15,7 +15,14 @@ Open http://127.0.0.1:3001. For the Codex provider, install the Codex CLI and ru
 
 ## Skill library
 
-General Research, Theoretical research and grant writing, Software-dev2 and the two agreement benchmarks ship with the skills their saved graphs use. Open a workflow from **Workflows**, enter your brief and choose a model provider to run it. The palette and Inspector read the project’s `skills/` folder. Opening the app or running a workflow does not import skills.
+Open **Workflows** to choose one of four examples. Each ships with the skills it uses.
+
+- **Five-skill software workflow** takes a brief through planning, implementation, review, testing and handoff in a straight line.
+- **Software development with review loops** adds conditional routes, repair attempts and human review.
+- **General Research** takes a question through parallel trials, independent review and manuscript revision.
+- **Theoretical research and grant writing** supports both developing a theoretical argument and preparing a grant application.
+
+Enter your brief and choose a model provider to run the workflow. The palette and Inspector read the project’s `skills/` folder. Opening the app or running a workflow does not import skills.
 
 In **App options → Skill library**, choose which sources to include, then select **Import or refresh skills**. Codex, Claude and shared agent directories are available as sources. You can also add your own folder. Refresh copies each package’s instructions, scripts and references. It updates untouched copies and leaves local packages in place when their source disappears. When you have edited a copy or two sources use the same ID, choose which version to keep. **Create skill** saves a new skill directly in the local library.
 
