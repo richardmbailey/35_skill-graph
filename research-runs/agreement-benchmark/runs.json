@@ -1,0 +1,32 @@
+[
+  {
+    "pair": 1,
+    "board": "on",
+    "session": "2026-12-07T23-12-39.515Z_1734ae83-a345-4ad1-8f09-3d6db54cf3d4"
+  },
+  {
+    "pair": 1,
+    "board": "off",
+    "session": "2026-12-07T23-12-39.807Z_2b8ebaa4-c31e-44e2-aa46-20b2f0b7e287"
+  },
+  {
+    "pair": 2,
+    "board": "off",
+    "session": "2026-12-07T23-12-40.109Z_3b32885c-fe31-4371-b7c7-d211a895958c"
+  },
+  {
+    "pair": 2,
+    "board": "on",
+    "session": "2026-12-07T23-12-40.390Z_47f97689-e1cb-43ae-9e43-5c7d10bff4a8"
+  },
+  {
+    "pair": 3,
+    "board": "on",
+    "session": "2026-12-07T23-12-40.678Z_d2142bf5-789d-48ee-a493-17a7dd0c1054"
+  },
+  {
+    "pair": 3,
+    "board": "off",
+    "session": "2026-12-07T23-12-40.945Z_fc5e86c3-bb3b-4577-bf5f-aada924bfcad"
+  }
+]
