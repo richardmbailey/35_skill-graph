@@ -37,6 +37,7 @@ export function promptDetails({ session, number }) {
             : prompt.model ?? "the local model";
         for (const { role, content } of prompt.messages) section(`${role === "system" ? "System" : "User"} message sent to ${provider}`, content);
         for (const text of prompt.invokedSkills ?? []) section("Invoked skill text recorded by Codex", text);
+        if (prompt.rejectedReply) section("Rejected response · " + prompt.rejection, JSON.stringify(prompt.rejectedReply, null, 2));
         if (prompt.skillFile) section("Skill file at invocation · " + prompt.skillFile.path, prompt.skillFile.content);
       }
     } catch (error) {

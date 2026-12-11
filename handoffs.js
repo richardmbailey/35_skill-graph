@@ -56,7 +56,7 @@ export function routeRechecks(flow, nodes, history, record, chosen, handoff, cha
   const source = usesSkillOutcome(skill) ? upstream(nodes, history) : record;
   const isDecision = routes.length > 1 || skill.independentReview || isHumanReview(skill) || isIfBlock(skill);
   let assessment;
-  if (isDecision && source) {
+  if (isDecision && source && !record.outcomeRecovery && !record.visitLimit) {
     const previous = pending.filter(item => item.gate === skill.id);
     const visited = [...history, record];
     const returns = chosen && returnsToEarlierStep(flow, visited, source.skill, chosen);

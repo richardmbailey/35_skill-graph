@@ -58,7 +58,7 @@ async function startTestServer(t, { installResearchSkill = false, importExamples
     await rm(dir, { recursive: true, force: true });
   });
   await Promise.all([
-    ...["server.js", "workflow-review.js", "handoffs.js", "skill-dependencies.js", "skill-library.js", "runtime", "run-connections.js", "skill-catalog.js", "skill-definitions.js", "skill-snapshots.js", "prompt-records.js", "sessions.js", "workflows.js", "local-model.js", "audit-outcome.js", "browser-preflight.js", "isolated-tests.js", "parallel-trials.js", "message-boards.js", "package.json", "step-schema.json", "public", "skills"].map(
+    ...["server.js", "session-lock.js", "workflow-review.js", "handoffs.js", "skill-dependencies.js", "skill-library.js", "runtime", "run-connections.js", "skill-catalog.js", "skill-definitions.js", "skill-snapshots.js", "prompt-records.js", "sessions.js", "workflows.js", "local-model.js", "audit-outcome.js", "browser-preflight.js", "isolated-tests.js", "parallel-trials.js", "message-boards.js", "package.json", "step-schema.json", "public", "skills"].map(
       (name) => cp(path.join(project, name), path.join(dir, name), { recursive: true }),
     ),
     symlink(path.join(project, "node_modules"), path.join(dir, "node_modules")),
@@ -194,7 +194,27 @@ if (args[0] === 'sandbox') {
     fs.writeFileSync(output, JSON.stringify({message: 'A required check is failing.', files: [], nextSkill: 'repair', blocker: 'required_check_failed'}));
     process.exit();
   }
-  const outcome = prompt.match(/Step directions: Simulate outcome ([a-z_]+)/)?.[1];
+  if (prompt.includes('Step directions: Survive abrupt shutdown') && !fs.existsSync('orphan-started')) {
+    fs.writeFileSync('orphan-started','');
+    setTimeout(() => { fs.writeFileSync('orphan-finished',''); process.exit(0); }, 1500);
+    return;
+  }
+  if (prompt.includes('Step directions: Hold until stopped') && !fs.existsSync('stopping')) {
+    const child = require('node:child_process').spawn(process.execPath, ['-e',
+      "process.on('SIGTERM',()=>{});require('node:fs').writeFileSync('descendant',String(process.pid));setTimeout(()=>{},8000)"]);
+    process.on('SIGTERM', () => {
+      fs.writeFileSync('stopping', '');
+      setTimeout(()=>{ fs.writeFileSync('exited',''); process.exit(0); }, 800);
+    });
+    fs.writeFileSync('started', '');
+    setTimeout(()=>process.exit(2),10000);
+    return;
+  }
+  let outcome = prompt.match(/Step directions: Simulate outcome ([a-z_]+)/)?.[1];
+  if (['omit','unknown'].includes(outcome)) {
+    if (fs.existsSync('retry')) outcome = 'approved';
+    else fs.writeFileSync('retry','yes');
+  }
   if (outcome && outcome !== 'omit') {
     const schema = JSON.parse(fs.readFileSync(args[args.indexOf('--output-schema') + 1], 'utf8'));
     if (!schema.required.includes('outcome') || schema.properties.outcome.enum.length !== 3) process.exit(2);
@@ -207,9 +227,8 @@ if (args[0] === 'sandbox') {
 }
 `, { mode: 0o700 });
   let base;
-  async function restart() {
-    await stop();
-    server = spawn(process.execPath, ["server.js"], {
+  async function launch() {
+    const server = spawn(process.execPath, ["server.js"], {
       cwd: dir,
       env: {
         ...process.env,
@@ -232,7 +251,11 @@ if (args[0] === 'sandbox') {
       once(lines, "line").then(([line]) => line),
       once(server, "close").then(() => { throw Error(errors || "Skill-graph exited before startup."); }),
     ]);
-    base = "http://127.0.0.1:" + ready.match(/\d+$/)[0];
+    return { server, base: "http://127.0.0.1:" + ready.match(/\d+$/)[0] };
+  }
+  async function restart() {
+    await stop();
+    ({base, server} = await launch());
   }
   await restart();
   const post = (endpoint, body, method = "POST") => fetch(base + endpoint, {
@@ -251,7 +274,7 @@ if (args[0] === 'sandbox') {
     assert.equal(refreshed.status,200,JSON.stringify(imported));
     assert.ok(imported.imported.includes("rb-example"), JSON.stringify(imported));
   }
-  return { get base() { return base; }, dir, log, installed, disabled, conductResearch, post, restart };
+  return { get base() { return base; }, dir, log, installed, disabled, conductResearch, post, restart, launch };
 }
 
 test("installed skills run after the initial prompt in the same Codex session", { timeout: 45000 }, async (t) => {
@@ -415,6 +438,7 @@ with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as archive:
   assert.equal(saved.skills[0].usesTools, true);
   assert.equal(saved.skills[0].system, undefined);
 
+  let returnedFiles;
   const sentMessages = [];
   const local = createServer(async (req, res) => {
     const chunks = [];
@@ -424,7 +448,7 @@ with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as archive:
     res.writeHead(sentMessages.length === 1 ? 500 : 200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({
       message: "Local-only result",
-      files: [{ path: "local.txt", encoding: "utf8", content: "Local-only file contents" }],
+      files: returnedFiles ?? [{ path: "local.txt", encoding: "utf8", content: "Local-only file contents" }],
       nextSkill: "",
       ...(request.response_format?.json_schema.schema.properties.outcome && { outcome: "blocked" }),
     }) } }] }));
@@ -453,17 +477,44 @@ with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as archive:
   assert.match(sentMessages[2][1].content, /Earlier Codex file contents/);
   const handoff = (await prompts(mixed.id, 3)).prompts[0].messages[0].content;
   assert.match(handoff, /Handoff from local model steps: .*Local-only result/);
-  assert.match(handoff, /Files from the local model handoff: .*Local-only file contents/);
+  assert.match(handoff, /Files from the local model handoff:[\s\S]*Local-only file contents/);
   assert.doesNotMatch(handoff, /Earlier Codex result|Earlier Codex file contents/);
   const resumed = (await prompts(mixed.id, 4)).prompts[0].messages[0].content;
   assert.doesNotMatch(resumed, /Local-only|Earlier Codex|Handoff from local model steps/);
+
+  const writers = ["first", "next", "third"].map(id => ({ ...localSkill, id }));
+  writers[2].prompt = "Prioritise priority.txt.";
+  const bounded = await post("/api/sessions", {
+    ...flow, skills:[...writers, { ...plain, prompt:writers[2].prompt }], entry:"first",
+    edges:[["first","next",""],["next","third",""],["third",plain.id,""]],
+  }).then(r=>r.json());
+  const large = (path, marker) => ({path, encoding:"utf8",content:marker + "界".repeat(33334) + "END_MARKER"});
+  returnedFiles = [large("priority.txt","OBSOLETE")];
+  await advance(bounded.id,0);
+  returnedFiles = [...[1,2,3,4].map(n=>large(n+".txt","FILE_"+n)),large("priority.txt","LATEST")];
+  await advance(bounded.id,1);
+  returnedFiles = [];
+  const boundedLocal = await advance(bounded.id,2);
+  assert.ok(boundedLocal.handoff.inputs.some(f=>f.path==="priority.txt" && f.step===2));
+  const boundedPrompt = sentMessages.at(-1)[1].content;
+  await advance(bounded.id,3);
+  const boundedMixed = (await prompts(bounded.id,4)).prompts[0].messages[0].content;
+  for (const text of [boundedPrompt,boundedMixed]) {
+    assert.equal(text.split("LATEST").length,2);
+    assert.match(text,/\[excerpt\]/);
+    assert.match(text,/contents unavailable/);
+    assert.doesNotMatch(text,/OBSOLETE|END_MARKER|�/);
+    assert.equal(text.match(/FILE_\d/g).length,2);
+    assert.ok(Buffer.byteLength(text)<32*1024);
+  }
+  returnedFiles = undefined;
 
   const localCodex = { provider: "codex-local", codexLocalProvider: "ollama", codexLocalModel: "qwen3:30b" };
   const localLinked = sessionSkill(linked, localCodex);
   const localReview = sessionSkill(plain, localCodex);
   assert.equal(localLinked.skillPath, installed);
   assert.equal(localLinked.provider, "codex-local");
-  assert.equal(sessionSkill(linked, { provider: "local" }).provider, "codex");
+  assert.equal(sessionSkill(linked, { provider: "local" }).provider, "local");
   const localFlow = { ...flow, max: 2, skills: [localLinked, localReview], edges: [[linked.id, plain.id, ""]] };
   for (const invalid of [plain, { ...localReview, codexLocalProvider: "other" }, { ...localReview, codexLocalModel: "" }]) {
     assert.equal((await post("/api/sessions", { ...localFlow, skills: [localLinked, invalid] })).status, 400);
@@ -566,7 +617,7 @@ with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as archive:
   const mixedSteeredPrompt = (await prompts(mixedSteered.id, 3)).prompts[0].messages[0].content;
   assert.ok(mixedSteeredPrompt.endsWith(localProducer.message + "\n\n" + steering.prompt));
   assert.equal(mixedSteeredPrompt.split(localProducer.message).length, 2);
-  assert.match(mixedSteeredPrompt, /Files from the local model handoff: .*Local-only file contents/);
+  assert.match(mixedSteeredPrompt, /Files from the local model handoff:[\s\S]*Local-only file contents/);
 
   const branch = { id: "condition", kind: "if", name: "If", prompt: "", auditFolder: "test-evidence/assessment" };
   const branchFlow = {
@@ -685,6 +736,20 @@ with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as archive:
   await auditState(noRounds, "exhausted", "failed", 1);
   assert.equal((await advance(noRounds.id, 1)).stopReason, "Audit round limit reached");
 
+  const noLimit = await startBranch(withRetries(undefined));
+  await auditState(noLimit, "needs_repair", "failed", 1);
+  assert.equal((await advance(noLimit.id, 1)).next, repair.id);
+  await advance(noLimit.id, 2);
+  await advance(noLimit.id, 3);
+  assert.equal((await post("/api/step", {session: noLimit.id, expectedStep:4})).status, 409);
+  for (const [definition, next] of [[withRetries(undefined), null], [branchFlow, repair.id]]) {
+    const run = await startBranch(definition);
+    await auditState(run, "exhausted", "failed", 1);
+    const result = await advance(run.id, 1);
+    assert.equal(result.next, next);
+    assert.equal(result.stopReason, next ? undefined : "Audit round limit reached");
+  }
+
   const outcomeIf = { id: "review-outcome", kind: "if", name: "Review outcome", outcomeSource: "skill", prompt: "" };
   const report = { ...plain, id: "blocked", name: "Report blocker" };
   const reviewRoutes = [[outcomeIf.id, plain.id, "approved"], [outcomeIf.id, repair.id, "needs_changes"], [outcomeIf.id, report.id, "blocked"]];
@@ -707,7 +772,7 @@ with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as archive:
   for (const [outcome, destination] of [["approved", plain], ["needs_changes", repair], ["blocked", report], ["unknown", null], ["omit", null]]) {
     const reviewer = { ...linked, prompt: "Simulate outcome " + outcome };
     const definition = { ...reviewFlow, skills: [reviewer, ...reviewFlow.skills.slice(1)] };
-    const throughPrompt = outcome === "needs_changes";
+    const throughPrompt = ["needs_changes","omit"].includes(outcome);
     if (throughPrompt) {
       definition.skills.push(steering);
       definition.edges = [[linked.id, steering.id, ""], [steering.id, outcomeIf.id, ""], ...reviewRoutes];
@@ -715,10 +780,18 @@ with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as archive:
     const response = await post("/api/sessions", definition);
     assert.equal(response.status, 201);
     const { id } = await response.json();
+    if (!destination) {
+      const response = await post("/api/step", { session:id, expectedStep:0 });
+      assert.equal((await response.json()).category, "routing");
+      assert.deepEqual((await fetch(base+"/api/sessions/"+id).then(r=>r.json())).history, []);
+      const rejected = (await prompts(id, 1)).prompts[0].rejectedReply;
+      assert.equal(rejected.outcome, outcome === "omit" ? undefined : outcome);
+      assert.ok(rejected.message);
+    }
     const produced = await advance(id, 0);
     const prompt = (await prompts(id, 1)).prompts[0].messages[0].content;
     assert.match(prompt, /exact values: \["approved","needs_changes","blocked"\]/);
-    assert.equal(produced.outcome, outcome === "omit" ? undefined : outcome);
+    assert.equal(produced.outcome, destination ? outcome : "approved");
     let expectedStep = 1;
     if (throughPrompt) await advance(id, expectedStep++);
     const beforeIf = await readFile(log, "utf8");
@@ -735,11 +808,25 @@ with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as archive:
       assert.match(handoff, new RegExp(`Skill outcome route decision:[\\s\\S]*${outcome} → ${destination.name}`));
       assert.doesNotMatch(handoff, /Approved appears in the notes/);
     } else {
-      const pause = await post("/api/step", { session: id, expectedStep });
-      assert.equal(pause.status, 409);
-      assert.match((await pause.json()).error, outcome === "omit" ? /no structured outcome/ : /no route for outcome “unknown”/);
-      assert.equal(await readFile(log, "utf8"), beforeIf);
+      assert.equal((await prompts(id, 1)).prompts.length, 2);
+      assert.equal((await advance(id, expectedStep)).next, plain.id);
     }
+  }
+  {
+  // Simulate a decision committed by a version that accepted an unsupported label.
+  const legacy = await post("/api/sessions", { ...reviewFlow,
+    skills: [{ ...linked, prompt: "Simulate outcome approved" }, ...reviewFlow.skills.slice(1)] }).then(r=>r.json());
+  const original = await advance(legacy.id, 0);
+  const firstRecord = path.join(dir, "sessions", legacy.id, "step-00001", "step.json");
+  await writeFile(firstRecord, JSON.stringify({ ...original, outcome: "unknown" }));
+  const recovery = await advance(legacy.id, 1);
+  assert.match(recovery.awaitingReview.prompt, /workspace/);
+  const retry = await post("/api/step", { session: legacy.id, expectedStep:1, review:{route:linked.id} }).then(r=>r.json());
+  assert.equal(retry.next, linked.id);
+  assert.equal(retry.outcomeRecovery.step, 1);
+  assert.equal((await advance(legacy.id, 2)).outcome, "approved");
+  assert.equal((await advance(legacy.id, 3)).next, plain.id);
+  assert.equal(JSON.parse(await readFile(firstRecord)).outcome, "unknown");
   }
   const localOutcome = await post("/api/sessions", {
     ...reviewFlow,
@@ -774,6 +861,15 @@ with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as archive:
     edges: [[linked.id, branch.id, ""], [branch.id, human.id, "pass"], [branch.id, repair.id, "fail"],
       [human.id, document.id, "Accept and write documentation"], [human.id, linked.id, "Request a major rewrite", "rewrite"]],
   };
+  const afterFailure = await startBranch({
+    ...rewriteFlow, skills: [...rewriteFlow.skills, report],
+    edges: [...rewriteFlow.edges.filter(edge => edge[2] !== "fail"),
+      [branch.id, report.id, "fail"], [report.id, human.id, ""]],
+  });
+  await auditState(afterFailure, "exhausted", "failed", 1);
+  assert.equal((await advance(afterFailure.id, 1)).next, report.id);
+  assert.equal((await advance(afterFailure.id, 2)).next, human.id);
+  assert.ok((await advance(afterFailure.id, 3)).awaitingReview.options.some(option => option.requiresFeedback));
   const candidate = await startBranch(rewriteFlow);
   await auditState(candidate, "verified_local", "passed", 0);
   await advance(candidate.id, 1);
@@ -824,6 +920,20 @@ with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as archive:
     skills: [linked, human, plain, repair],
     edges: [[linked.id, human.id, ""], [human.id, plain.id, "Approve"], [human.id, repair.id, "Request changes"]],
   };
+  for (const chain of [[], [steering, followup]]) {
+    const steps = [linked, { ...human, responseMode: "required" }, ...chain, { ...plain, independentReview:true }];
+    const run = await post("/api/sessions", {
+      ...flow, skills:steps, edges:steps.slice(1).map((node,i) => [steps[i].id,node.id,""]),
+    }).then(r=>r.json());
+    const author = await advance(run.id, 0);
+    const decision = await post("/api/step", {session:run.id,expectedStep:1,review:{response:"Check human criterion 82."}});
+    assert.equal(decision.status, 200, await decision.text());
+    for (let n=2; n < steps.length; n++) await advance(run.id,n);
+    const prompt = (await prompts(run.id,steps.length)).prompts[0].messages[0].content;
+    for (const instruction of ["Check human criterion 82.", ...chain.map(node=>node.prompt)])
+      assert.equal(prompt.split(instruction).length - 1, 1, instruction);
+    assert.ok(!prompt.includes(author.message));
+  }
   const savedHuman = await post("/api/workflows", { name: "Human review workflow", flow: humanFlow });
   assert.equal(savedHuman.status, 201);
   const humanWorkflow = (await savedHuman.json()).id;
@@ -949,8 +1059,8 @@ test("independent Codex reviews use fresh threads and pass archived findings to 
     system: "Develop the claim and revise it in light of review.",
   };
   const beforeReview = {
-    id: "pre-review", name: "Private author note", kind: "prompt-message",
-    prompt: "Private author steering text",
+    id: "pre-review", name: "Review instruction", kind: "prompt-message",
+    prompt: "Check the units of the final estimate.",
   };
   const theoryReview = {
     id: "theory-review", name: "Theory review", provider: "codex", independentReview: true,
@@ -1048,8 +1158,9 @@ test("independent Codex reviews use fresh threads and pass archived findings to 
     assert.equal(turn.args[turn.args.indexOf("--sandbox") + 1], "read-only");
     assert.ok(turn.args.includes("features.shell_tool=true"));
     for (const text of [flow.goal, skill.system, skill.prompt]) assert.ok(turn.prompt.includes(text));
+    assert.equal(turn.prompt.split(beforeReview.prompt).length - 1, step === firstTheory ? 1 : 0);
     for (const privateText of [
-      beforeReview.prompt, afterReview.prompt, firstDraft.message, secondDraft.message,
+      afterReview.prompt, firstDraft.message, secondDraft.message,
       ...reviewers.map((review) => review.message), "Draft bytes for revision", "report bytes",
     ]) assert.ok(!turn.prompt.includes(privateText), privateText);
     assert.equal((await get(archive + "/prompts/" + step.number)).prompts[0].messages[0].content, turn.prompt);
@@ -1241,6 +1352,8 @@ test("the stored graph controls board posts, delivery, and display", async t => 
     assert.equal(step.status,200,await step.text());
   }
   const turns=(await readFile(log,"utf8")).trim().split("\n").map(JSON.parse).filter(turn=>turn.args);
+  assert.equal(turns.at(-1).thread, turns.at(-2).thread);
+  assert.ok(turns.at(-1).args.includes("resume"));
   const reader=turns.at(-2).prompt, other=turns.at(-1).prompt;
   assert.match(reader,/Board connections: Methods \[methods\]: writer \[writer\], reader \[reader\]/);
   assert.match(reader,/Incoming: writer \[writer\]/);
@@ -1339,8 +1452,8 @@ test("hidden skills and elements are reported and still run through to completio
 test("shipped workflows open and capture their skills before any import", async t => {
   const {base, dir, post, log} = await startTestServer(t, {importExamples:false});
   const examples = [
-    {id:"general-research", name:"General Research", revision:11},
-    {id:"five-skill-software", name:"Simple software workflow", revision:16},
+    {id:"general-research", name:"General Research", revision:12},
+    {id:"five-skill-software", name:"Simple software workflow", revision:17},
     {id:"aefc8867-4811-46a3-8eb4-ad53461b71a4", name:"Software development with review loops", revision:8},
     {id:"theoretical-research-and-grants", name:"Theoretical research and grant writing", revision:7},
   ];
@@ -1360,6 +1473,22 @@ test("shipped workflows open and capture their skills before any import", async 
   for (const {id} of shelf.workflows) {
     const {flow} = await fetch(base+"/api/workflows/"+id).then(r=>r.json());
     assert.ok(flow.skills.every(node=>!node.skillPath));
+    const defaults = {...flow.providerDefaults, provider:"local"};
+    const local = {...flow, goal:"Local brief", providerDefaults:defaults, skills:flow.skills.map(s=>sessionSkill(s,defaults))};
+    assert.ok(local.skills.every(node=>node.kind || node.provider === "local"));
+    const incompatible = await post("/api/sessions", local);
+    assert.equal(incompatible.status,400);
+    const problem = (await incompatible.json()).error;
+    for (const node of local.skills.filter(s=>s.usesTools || s.independentReview || s.readWorkspace)) assert.ok(problem.includes(node.name),problem);
+    const review = await post("/api/workflow-review", {flow:local, goal:local.goal});
+    assert.equal(review.status,200);
+    assert.match((await review.json()).notice,/local/i);
+    const viaCLI = {...defaults,provider:"codex-local",codexLocalProvider:"ollama",codexLocalModel:"fake"};
+    const localCLIFlow = {...local,providerDefaults:viaCLI,skills:flow.skills.map(s=>sessionSkill(s,viaCLI))};
+    assert.ok(localCLIFlow.skills.every(node=>node.kind || node.provider==="codex-local"));
+    assert.equal((await post("/api/sessions",localCLIFlow)).status,201);
+    assert.match((await (await post("/api/workflow-review",{flow:localCLIFlow})).json()).notice,/local/i);
+    await assert.rejects(readFile(log),{code:"ENOENT"});
     const response = await post("/api/sessions",{...flow,goal:"Check the distribution."});
     const session = await response.json();
     assert.equal(response.status,201,JSON.stringify(session));
@@ -1373,4 +1502,74 @@ test("shipped workflows open and capture their skills before any import", async 
     }
   }
   await assert.rejects(readFile(log+".discovery"),{code:"ENOENT"});
+});
+
+test("two app processes respect one running attempt, including during cancellation", {timeout:20000}, async t => {
+  const {base, dir, post, launch, log} = await startTestServer(t, {importExamples:false});
+  const second = await launch();
+  t.after(async () => {
+    const closed = once(second.server, "exit");
+    second.server.kill();
+    await closed;
+  });
+  const skill = {id:"start", name:"Work", librarySkill:"build", prompt:"Hold until stopped", provider:"codex", usesTools:true};
+  const flow = {goal:"Fixture", entry:"start", skills:[skill], edges:[], max:2};
+  const {id} = await (await post("/api/sessions",flow)).json();
+  const waitFor = async (name, session = id) => {
+    for(let i=0;i<250;i++){
+      const value=await readFile(path.join(dir,"sessions",session,"workspace",name),"utf8").catch(e=>{if(e.code!=="ENOENT")throw e});
+      if(value!==undefined)return value;
+      await new Promise(r=>setTimeout(r,20));
+    }
+    assert.fail("Missing worker marker "+name);
+  };
+  const attempt = (host,signal) => fetch(host+"/api/step", {method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({session:id,expectedStep:0}),signal});
+  const controller = new AbortController();
+  const pending = attempt(base,controller.signal).catch(e=>e.name);
+  t.after(()=>controller.abort());
+  await waitFor("started");
+  const descendant = Number(await waitFor("descendant"));
+  const other = await (await post("/api/sessions",{...flow,skills:[{...skill,prompt:"Other workspace"}]})).json();
+  assert.equal((await post("/api/step",{session:other.id,expectedStep:0})).status,200);
+  assert.equal((await attempt(second.base)).status,409);
+  controller.abort();
+  assert.equal(await pending,"AbortError");
+  await waitFor("stopping");
+  assert.equal((await attempt(base)).status,409);
+  assert.equal((await attempt(second.base)).status,409);
+  await waitFor("exited");
+  let response;
+  for(let i=0;i<100;i++) {
+    response=await attempt(second.base);
+    if(response.status!==409)break;
+    await new Promise(r=>setTimeout(r,30));
+  }
+  assert.equal(response.status,200);
+  if(process.platform!=="win32")assert.throws(()=>process.kill(descendant,0),{code:"ESRCH"});
+  const archive=await fetch(base+"/api/sessions/"+id).then(r=>r.json());
+  assert.equal(archive.history.length,1);
+  assert.equal(archive.failures[0].category,"interrupted");
+  assert.equal((await readFile(log,"utf8")).split("Step directions: Hold until stopped").length-1,2);
+  if (process.platform === "win32") return;
+  const crash = await launch();
+  const { id: orphan } = await (await post("/api/sessions", {
+    ...flow, skills:[{ ...skill, prompt:"Survive abrupt shutdown" }],
+  })).json();
+  const request = () => ({session:orphan,expectedStep:0});
+  const interrupted = fetch(crash.base+"/api/step", { method:"POST", headers:{"Content-Type":"application/json"},
+    body:JSON.stringify(request()) }).catch(() => null);
+  await waitFor("orphan-started", orphan);
+  const closed = once(crash.server,"close");
+  crash.server.kill("SIGKILL");
+  await closed;
+  await interrupted;
+  assert.equal((await post("/api/step",request())).status,409);
+  await waitFor("orphan-finished", orphan);
+  for (let i = 0; i < 100; i++) {
+    response = await post("/api/step",request());
+    if (response.status !== 409) break;
+    await new Promise(resolve => setTimeout(resolve, 30));
+  }
+  assert.equal(response.status,200);
 });

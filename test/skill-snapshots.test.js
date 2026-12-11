@@ -137,3 +137,30 @@ test("legacy resume captures packages once while preserving the original workflo
   assert.equal((await sessions.readRun(dir)).canReplay, false);
   await assert.rejects(sessions.createSession(flow, sources, dir), /captured when the original run started/);
 });
+
+test("the archive and download preserve the reason the run finished", async t => {
+  const { runStatus } = await import("../public/run-status.js");
+  const { sessions, sources } = await fixture(t);
+  assert.equal(runStatus(undefined), "Run in progress");
+  assert.equal(runStatus({next:"second"}), "Run in progress");
+  for (const [final, expected] of [
+    [{}, "Workflow complete"],
+    [{limited:true}, "Step limit reached"],
+    [{stopReason:"Audit round limit reached"}, "Audit round limit reached"],
+    [{stopReason:"Retry limit reached"}, "Retry limit reached"],
+    [{handoff:{pending:[{gate:"review"}]}}, "Finished with outstanding checks"],
+  ]) {
+    const id = await sessions.createSession(flow, sources);
+    const dir = await sessions.sessionDirectory(id);
+    await sessions.saveStep(dir, { number:1, name:"First", message:"Result", next:null, ...final }, { files:[] });
+    assert.equal(runStatus((await sessions.readRun(dir)).history.at(-1)), expected);
+    const response = new PassThrough();
+    response.writeHead = status => assert.equal(status, 200);
+    const archive = buffer(response);
+    await sessions.downloadSession(id, response);
+    const text = execFileSync("python3", ["-c",
+      "import io, sys, zipfile; print(zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())).read(sys.argv[1]).decode())",
+      id + "/run.md"], {input:await archive, encoding:"utf8"});
+    assert.equal(text.split("\n")[2], expected);
+  }
+});

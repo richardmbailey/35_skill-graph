@@ -131,7 +131,7 @@
       <form id="optionsForm" class="form">
         <h3>Default model provider</h3>
         <div id="globalProvider"></div>
-        <p class="note">Skills set to “Use default” follow this choice.</p>
+        <p class="note">Skills set to “Use default” follow this choice. For local work with file access, choose Codex + local model. Workflows using local models receive on-device workflow checks only.</p>
         <fieldset class="provider-group">
           <legend>Codex defaults</legend>
           <label for="defaultCodexModel">Codex model ID</label>
@@ -143,6 +143,11 @@
           <legend>Workflow run</legend>
           <label><input id="pauseOnRepeat" type="checkbox"> Pause on a repeated blocker</label>
           <label><input id="browserPreflight" type="checkbox"> Check browser availability before the first step</label>
+        </fieldset>
+        <fieldset id="visitLimits" class="provider-group" hidden>
+          <legend>Limits for the whole run</legend>
+          <div id="visitLimitFields"></div>
+          <p class="note">Set any tighter limits from your brief here. Once a limit is reached the workflow reports the available evidence. Zero skips that activity.</p>
         </fieldset>
         <button type="submit" class="apply">✓ &nbsp; Save options</button>
       </form>
@@ -284,7 +289,7 @@
     </dialog>
     <footer>
       <span><b>●</b> <span id="status">Ready to run</span></span
-      ><span>Skill-graph &nbsp; / &nbsp; v0.1.1</span>
+      ><span>Skill-graph &nbsp; / &nbsp; v{{APP_VERSION}}</span>
     </footer>
     <script type="module" src="/app.js"></script>
   </body>

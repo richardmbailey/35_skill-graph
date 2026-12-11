@@ -58,3 +58,33 @@ export function applyRouteConditions(edges, node, changes) {
   return edges.map(edge => edge[0] === node && labels.has(edge[1])
     ? [edge[0], edge[1], labels.get(edge[1]), ...edge.slice(3)] : edge);
 }
+
+// Limits count published steps. When an attempt fails, its saved worker results
+// still belong to that same step and can be reused on Resume.
+export function visitCounts(flow, history) {
+  return (flow.visitLimits ?? []).map(limit => ({
+    ...limit, used: history.filter(step => limit.steps.includes(step.skill)).length,
+  }));
+}
+
+export function visitLimitProblem(flow, nodes, checkRoutes = true) {
+  if (flow.visitLimits === undefined) return;
+  const seen = new Set();
+  if (!Array.isArray(flow.visitLimits)) return "Invalid workflow limits.";
+  for (const limit of flow.visitLimits) {
+    if (!limit || typeof limit.name !== "string" || !limit.name.trim() ||
+        !Number.isInteger(limit.ceiling) || limit.ceiling < 1 || limit.ceiling > 1000 ||
+        !Number.isInteger(limit.max) || limit.max < 0 || limit.max > limit.ceiling ||
+        !Array.isArray(limit.steps) || !limit.steps.length ||
+        limit.steps.some(id => !nodes.has(id) || seen.has(id) || id === limit.report))
+      return "Check the workflow limits in App options.";
+    for (const id of limit.steps) seen.add(id);
+    if (!checkRoutes) continue;
+    if (!nodes.has(limit.report) || limit.steps.includes(flow.entry)) return "Restore the reporting route for " + limit.name + ".";
+    for (const [from, to] of flow.edges) {
+      if (limit.steps.includes(to) && (!usesSkillOutcome(nodes.get(from)) ||
+          !flow.edges.some(edge => edge[0] === from && edge[1] === limit.report)))
+        return "Connect the skill outcome block to the reporting step for " + limit.name + ".";
+    }
+  }
+}

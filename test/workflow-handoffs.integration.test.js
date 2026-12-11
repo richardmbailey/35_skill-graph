@@ -72,25 +72,7 @@ async function mockCodex() {
 }
 
 async function loadSimpleWorkflow() {
-  if (process.env.SKILL_GRAPH_TEST_SAVED_SIMPLE === "1") {
-    return await readJson(path.join(project, "workflows/five-skill-software/8.json"));
-  }
-
-  // The routine suite adds the return loop to the shipped starter. Opt in to exercising the saved local revision.
-  const { flow } = await readJson(path.join(project, "workflows/five-skill-software/2.json"));
-  const [, build, , test, deliver] = flow.skills;
-  const review = {
-    id: "c12cf7f7-e09d-4b0d-b7eb-2d68b5beadf4", name: "Review", librarySkill: "review", provider: "codex",
-    prompt: "Compare the latest test-results.md and review.md with the acceptance criteria in plan.md. For each unmet criterion, record the evidence and what needs to change in delivery-review.md. Approve only when the evidence covers the requested behaviour.",
-  };
-  flow.skills.push(review);
-  flow.edges = [
-    ...flow.edges.filter(([from]) => from !== test.id),
-    [test.id, review.id, ""],
-    [review.id, deliver.id, "If all tests pass and the application is ready to deliver."],
-    [review.id, build.id, "If there are failing or unfinished tests, or if the application is incomplete according to the specification."],
-  ];
-  return { name: "Simple software workflow", flow, revision: 8 };
+  return readJson(path.join(project, "workflows/five-skill-software/17.json"));
 }
 
 async function startRun(t, workflowId, workflow, goal) {
@@ -156,6 +138,10 @@ async function startRun(t, workflowId, workflow, goal) {
     prompts: step => request(url + "/prompts/" + step.number).then(({ prompts }) => prompts),
     events: async () => (await readFile(log, "utf8")).trim().split("\n").map(JSON.parse),
     readArtifact: (step, file) => readFile(path.join(dir, "sessions", id + stepPath(step, file)), "utf8"),
+    tryStep: (code, result) => {
+      return writeFile(scenario, JSON.stringify(result)).then(() =>
+        request("/api/step", { session: id, expectedStep: history.length }, code));
+    },
     async advance(skill, { message, files = [], trials, ...route } = {}) {
       await writeFile(scenario, JSON.stringify({
         skill, trials, reply: { message: message || "Fixture result for " + skill, files, nextSkill: "", ...route },
@@ -186,6 +172,9 @@ test("Simple software workflow carries the rejection into a full recheck before 
     return run.advance(test, { files: [artifact("test-results.md", "Checks for candidate " + version)] });
   };
   const firstTest = await testCandidate("one");
+  const missing = await run.tryStep(500, {skill:review,reply:{message:"Accept",files:[],nextSkill:deliver}});
+  assert.match(missing.error,/Missing required files: delivery-review.md/);
+  assert.equal((await run.archive()).history.length,run.history.length);
   const rejection = await run.advance(review, {
     message: "The whitespace-only case still fails.", nextSkill: build,
     files: [artifact("delivery-review.md", "A whitespace-only line must count as empty.")],
@@ -236,7 +225,7 @@ test("Simple software workflow carries the rejection into a full recheck before 
 });
 
 test("General Research keeps each return open until the revised evidence is independently checked", { timeout: 30000 }, async t => {
-  const workflow = await readJson(path.join(project, "workflows/general-research/11.json"));
+  const workflow = await readJson(path.join(project, "workflows/general-research/12.json"));
   const goal = "Check whether a weighted estimator is stable under two specified perturbations.";
   const run = await startRun(t, "general-research", workflow, goal);
   const board = content => artifact("board-posts/research-board-1.md", content);
@@ -393,4 +382,90 @@ test("General Research keeps each return open until the revised evidence is inde
   assert.ok(!reReview.includes(stepPath(draft, "research/manuscript.md")));
   assert.match(await run.readArtifact(draft, "research/manuscript.md"), /scope qualifier/);
   assert.match(await run.readArtifact(revision, "research/manuscript.md"), /two tested perturbations/);
+});
+
+test("an outcome must belong to the chosen destination, even through a Prompt message", async t => {
+  const workflow = await loadSimpleWorkflow();
+  const skill = id => ({ id, name: id, librarySkill: "review", provider: "codex", prompt: "" });
+  const gate = id => ({ id, name: id, kind: "if", outcomeSource: "skill", prompt: "" });
+  workflow.flow = {
+    max: 10, entry: "choose",
+    skills: [skill("choose"), { id:"message", name:"Message", kind:"prompt-message", prompt:"Follow up" },
+      gate("first"), gate("second"), skill("yes"), skill("no")],
+    edges: [["choose","message","first"],["choose","second","second"],["message","first",""],
+      ["first","yes","accept"],["first","no","reject"],["second","yes","ready"],["second","no","blocked"]],
+  };
+  const run = await startRun(t, "five-skill-software", workflow, "Check the route.");
+  const failed = await run.tryStep(500, { skill:"choose",
+    reply:{ nextSkill:"message", outcome:"ready", message:"Wrong gate", files:[] } });
+  assert.equal(failed.category, "routing");
+  assert.match(failed.error, /accept, reject/);
+  assert.equal((await run.archive()).history.length, 0);
+  await run.advance("choose", { nextSkill:"message", outcome:"accept" });
+  await run.advance("message");
+  assert.equal((await run.advance("first")).next, "yes");
+});
+
+for (const max of [3, 1]) {
+  test("General Research counts completed batches across resume and reports after " + max, {timeout:30000}, async t => {
+    const workflow = await readJson(path.join(project, "workflows/general-research/12.json"));
+    const limit = workflow.flow.visitLimits.find(limit => limit.steps.includes("conduct"));
+    assert.equal(limit.max, 3);
+    limit.max = max;
+    const run = await startRun(t, "general-research", workflow, "Check the investigation allowance.");
+    async function result(skill, outcome, files = [], trials) {
+      const node = run.flow.skills.find(node => node.id === skill);
+      for (const file of node.requiredFiles ?? []) {
+        if (!files.some(f => f.path === file.path)) files.push(artifact(file.path, "Fixture " + skill));
+      }
+      if (node.requireBoardPost) files.push(artifact("board-posts/research-board-1.md", skill));
+      return run.advance(skill, { outcome, files, trials });
+    }
+    await result("question", "proceed");
+    await run.advance("question-outcome");
+    await result("feasibility", "feasible");
+    await run.advance("feasibility-outcome");
+    await result("approaches");
+    for (let i = 1; i <= max + 1; i++) {
+      const trials = [{ id:"batch-" + i, task:"Check the data.", requiredFiles:["evidence.json"] }];
+      await result("design", "ready", [artifact("research/trial-plan.json", JSON.stringify({trials}))]);
+      const decision = await run.advance("design-outcome");
+      if (i > max) {
+        assert.equal(decision.next, "report");
+        assert.equal(decision.visitLimit.used, max);
+        assert.match(decision.message, /Investigation batches limit reached/);
+        const report = await result("report");
+        assert.match(await stepPrompt(run, report), /Investigation batches limit reached/);
+        assert.equal(report.next, null);
+        break;
+      }
+      assert.equal(decision.next, "conduct");
+      if (i === 1) {
+        // Fail synthesis once. Resume must reuse the worker and consume only one batch.
+        const failure = await run.tryStep(500, {skill:"conduct",trials,reply:{message:"Missing file",files:[],nextSkill:""}});
+        assert.match(failure.error, /execution.md/);
+        assert.equal((await run.archive()).history.at(-1).next, "conduct");
+      }
+      await result("conduct", undefined, [], trials);
+      await result("interpret");
+      await result("challenge", "repair-design");
+      await run.advance("result-outcome");
+    }
+    assert.equal((await run.events()).filter(e => e.trial && e.event === "started").length, max);
+    assert.equal((await run.archive()).history.filter(step => step.skill === "conduct").length, max);
+  });
+}
+
+test("clarification and reframing share an allowance across question and feasibility decisions", async t => {
+  const workflow = await readJson(path.join(project, "workflows/general-research/12.json"));
+  const run = await startRun(t, "general-research", workflow, "Check framing limits.");
+  for (const outcome of ["clarify", "reframe", "proceed"]) {
+    await run.advance("question", { outcome, files:[artifact("research/question.md", outcome)] });
+    await run.advance("question-outcome");
+    if (outcome !== "proceed") await run.advance(outcome);
+  }
+  await run.advance("feasibility", { outcome:"reframe", files:[artifact("research/feasibility.md", "Try again")] });
+  const decision = await run.advance("feasibility-outcome");
+  assert.equal(decision.visitLimit.used, 2);
+  assert.equal(decision.next, "report");
 });

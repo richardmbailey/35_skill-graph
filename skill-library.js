@@ -66,7 +66,7 @@ function processExists(pid) {
   }
 }
 
-async function acquireLock(directory) {
+export async function acquireDirectoryLock(directory, {busyMessage} = {}) {
   const name = `${process.pid}-${randomUUID()}`;
   const entry = path.join(directory, name);
   const deadline = Date.now() + 30000;
@@ -97,6 +97,8 @@ async function acquireLock(directory) {
           if (!(await statIfPresent(path.join(directory, other))) || !processExists(Number(other.split("-")[0]))) break;
         } else if (otherTicket > ticket || (otherTicket === ticket && other > name)) {
           break;
+        } else if (busyMessage) {
+          throw error(busyMessage, 409);
         }
         if (Date.now() > deadline) throw error("The skill library is busy. Try again when the current operation finishes.", 503);
         await setTimeout(25);
@@ -260,7 +262,7 @@ export function createSkillLibrary(projectRoot, { discoverInstalled = installedS
     await directoryRoot(privateDirectory);
     await mkdir(lockDirectory, { mode: 0o700, recursive: true });
     await directoryRoot(lockDirectory);
-    const release = await acquireLock(lockDirectory);
+    const release = await acquireDirectoryLock(lockDirectory);
     try {
       const root = await directoryRoot(skillDirectory);
       await recoverPublication(root);

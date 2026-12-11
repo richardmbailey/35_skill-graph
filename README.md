@@ -21,9 +21,23 @@ For AI workflows, accept the launcher’s Codex setup prompt and complete the br
 2. Select **Initial prompt** and describe the result you want.
 3. Choose your provider in **App options**, then select **Run workflow**. Keep the tab open to watch the steps run.
 
-After wiring the canvas, select **Review workflow**. Where a step branches, Codex can suggest when each arrow should be taken using your goal and the connected steps. Preview the conditions and select **Save arrow conditions** or **Save changes**. The review also checks the files passed between steps. Open **Review details** to see all suggestions.
+**Local model** sends prompts to your configured endpoint. It cannot use file tools. For local work that requires file access, select **Codex + local model** and specify an installed model. Check any steps set to **Specify for this skill**. The app asks before a mixed workflow uses standard Codex.
+
+Select **Review workflow** to check the routes and files passed between steps. Workflows using a local provider receive on-device checks. With standard Codex, you can also send the brief, workflow and skill instructions for suggestions after confirming. Preview the changes in **Review details** before saving.
+
+In **General Research**, App options lets you lower the limits for the whole run. The defaults allow two clarifications or reframes in total, three investigation batches and two manuscript revisions. Set tighter limits from the brief here to enforce them automatically. Once a requested activity reaches its limit, the workflow goes to the reporting step. Resume counts completed steps and reuses finished workers within an interrupted batch.
+
+Message board connections control which skills receive posts automatically. Other skills can still see earlier posts through a shared conversation or workspace. Keep confidential information off these boards. An independent reviewer starts a fresh conversation with the brief, evidence paths, connected posts and any instructions sent through the preceding human review or prompt blocks.
 
 During a run, Skill-graph passes returned evidence between steps and records which version each step received. The execution log shows when a revision needs another check and when the reviewer has reassessed it. Open **Archives** to inspect the prompts or download the files.
+
+If you stop a step, wait for the worker to exit and check the workspace for partial changes before resuming. An invalid route decision is kept with the recorded prompt so you can inspect it and retry the step. If an older run already saved an unusable decision, Resume asks before repeating the producing step and retains the original records.
+
+## Development checks
+
+Run `npm test` for the automated suite. For the optional editor checks, run `node scripts/check-browser.js` with Playwright and Chromium installed. You can set `PLAYWRIGHT_PATH` and `CHROMIUM_PATH` to existing installations. The browser test uses a disposable copy and simulated provider calls.
+
+The footer reads the version from `package.json`. Run `npm run check:release` at the tagged commit to compare the package and lockfile with the Git tag. Before tagging, pass the intended tag as an argument, for example `npm run check:release -- v0.1.2`.
 
 <details>
 <summary>Isolated live tests</summary>

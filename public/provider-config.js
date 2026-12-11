@@ -45,8 +45,23 @@ export function isCodexProvider(provider) {
   return provider === "codex" || provider === "codex-local";
 }
 
-export function skillProvider(provider, installed) {
-  return installed && provider === "local" ? "codex" : provider;
+// tool access and read-only file access both require a Codex runtime.
+// Keep the chosen provider intact so the editor can explain incompatible steps.
+export function providerProblem(flow) {
+  const steps = flow.skills.filter(s => s && !isControlBlock(s));
+  const incompatible = steps.filter(s => s.provider === "local" &&
+    (usesSkillTools(s) || s.independentReview || s.readWorkspace));
+  if (incompatible.length) return "Local model cannot provide file access for " +
+    incompatible.map(s => s.name).join(", ") + ". Choose Codex + local model or explicitly select Codex.";
+  const inherited = steps.filter(s => s.providerMode !== "custom" &&
+    ["local", "codex-local"].includes(flow.providerDefaults?.provider) && s.provider === "codex");
+  if (inherited.length) return "These steps would use Codex despite the local default: " +
+    inherited.map(s => s.name).join(", ") + ". Check their provider settings.";
+}
+
+export function localReviewOnly(flow) {
+  return ["local","codex-local"].includes(flow.providerDefaults?.provider) ||
+    flow.skills.some(s => !isControlBlock(s) && ["local","codex-local"].includes(s?.provider));
 }
 
 export function apiBase(address) {
@@ -84,7 +99,7 @@ export function usesSkillTools(skill) {
 export function sessionSkill(skill, defaults) {
   if (isControlBlock(skill)) return skill;
   const choice = skill.providerMode === "custom" ? skill : defaults;
-  const provider = skillProvider(choice.provider ?? "codex", usesSkillTools(skill));
+  const provider = choice.provider ?? "codex";
   if (provider === "codex-local") return {
     ...skill,
     provider,

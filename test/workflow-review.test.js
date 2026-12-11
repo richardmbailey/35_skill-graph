@@ -15,7 +15,8 @@ function embeddedWorkflow(prompt) {
 test("reviews both shipped workflow shapes using their current library instructions and route data", async () => {
   const fixtures = [
     ["five-skill-software/2.json", "rb-create-implementation-plan"],
-    ["general-research/11.json", "rb-research-question-gate"],
+    ["five-skill-software/17.json", "rb-create-implementation-plan"],
+    ["general-research/12.json", "rb-research-question-gate"],
   ];
   for (const [path, librarySkill] of fixtures) {
     const { flow } = JSON.parse(await readFile(new URL("../workflows/" + path, import.meta.url), "utf8"));
@@ -27,8 +28,8 @@ test("reviews both shipped workflow shapes using their current library instructi
       return noFindings();
     });
     assert.equal(reviewed.notice, undefined);
-    assert.deepEqual(reviewed.findings.map(item => item.edit.value[0].path), path.startsWith("general-research")
-      ? [] : ["plan.md", "build-notes.md", "review.md", "test-results.md"]);
+    assert.deepEqual(reviewed.findings.map(item => item.edit.value[0].path), path.endsWith("/2.json")
+      ? ["plan.md", "build-notes.md", "review.md", "test-results.md"] : []);
     assert.ok(reviewed.findings.every(item => item.recommended && item.edit.type === "outputs"));
     assert.equal(reviewed.focus, null);
     assert.deepEqual(flow, original);
@@ -39,6 +40,7 @@ test("reviews both shipped workflow shapes using their current library instructi
     assert.equal(first.directions, flow.skills.find(node => node.id === flow.entry).prompt);
     assert.deepEqual(context.routes.map(route => [route.from, route.to, route.when]), flow.edges.map(edge => edge.slice(0, 3)));
     if (path.startsWith("general-research")) {
+      assert.deepEqual(context.visitLimits, flow.visitLimits);
       assert.ok(first.allowedOutputOutcomes.includes("proceed"));
       assert.deepEqual(first.requiredFiles, flow.skills.find(node => node.id === flow.entry).requiredFiles);
     }
@@ -63,6 +65,19 @@ test("reports ambiguous routing and a removable optional bypass even if Codex is
   assert.ok((await reviewWorkflow(intentional, "", noFindings)).findings.every(item => !item.edit));
 });
 
+test("mixed workflows keep canvas checks but never send the review to Codex", async () => {
+  let calls = 0;
+  const flow = { entry: "first", skills: [skill("first"), skill("deliver", { provider: "local" })], edges: [] };
+  const result = await reviewWorkflow(flow, "Private brief", () => {
+    calls++;
+    return { findings: [finding("Enable unavailable tools", "readWorkspace", "deliver", true)] };
+  });
+  assert.equal(calls, 0);
+  assert.match(result.notice, /Local checks only/);
+  assert.ok(result.findings.some(item => item.title.includes("unreachable")));
+  assert.ok(result.findings.every(item => !item.edit));
+});
+
 test("validates concrete directions, required files and read-only access, discarding invalid edits", async () => {
   const flow = {
     entry: "prepare",
@@ -70,7 +85,7 @@ test("validates concrete directions, required files and read-only access, discar
       skill("prepare", { prompt: "Return draft.md.", requiredFiles: [{ path: "draft.md" }] }),
       skill("handoff", { kind: "prompt-message" }),
       skill("gate", { kind: "if", outcomeSource: "skill" }),
-      skill("deliver", { provider: "local" }),
+      skill("deliver", { independentReview: true }),
       skill("retry", { usesTools: true }),
     ],
     edges: [["prepare", "handoff", ""], ["handoff", "gate", ""], ["gate", "deliver", "ready"],
@@ -89,7 +104,7 @@ test("validates concrete directions, required files and read-only access, discar
     finding("Use a bad path", "outputs", "prepare", [{ path: "draft.md" }, { path: "../outside" }]),
     finding("Use a bad outcome", "outputs", "prepare", [{ path: "draft.md" }, { path: "evidence.md", outcome: "no-route" }]),
     finding("Drop existing output", "outputs", "prepare", [{ path: "evidence.md" }]),
-    finding("Enable unavailable tools", "readWorkspace", "deliver", true),
+    finding("Enable redundant access for a fresh reviewer", "readWorkspace", "deliver", true),
     finding("Change a native skill’s access", "readWorkspace", "retry", true),
     finding("Remove the outcome branch", "removeRoute", "gate", "retry"),
     finding("Use an unrecognised operation", "provider", "prepare", "codex"),

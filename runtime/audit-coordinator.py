@@ -209,11 +209,28 @@ def review_validate(value):
     return value
 
 
+def routing_summary(state):
+    """Return only routing fields after the complete evidence has been verified."""
+    rounds = []
+    for last in state['rounds'][-1:]:
+        item = {
+            'number': last['number'],
+            'finished': last.get('finished'),
+            'checks': [{key: check.get(key) for key in ('id', 'outcome', 'exit_code')}
+                       for check in last['checks']],
+        }
+        if last.get('review'):
+            item['review'] = {'decision': last['review']['decision']}
+        rounds.append(item)
+    return {'project': state['project'], 'status': state['status'], 'rounds': rounds}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('command', choices=['status'])
     parser.add_argument('--state-dir', required=True, type=Path)
     parser.add_argument('--require-verified', action='store_true')
+    parser.add_argument('--summary', action='store_true')
     args = parser.parse_args()
     control = args.state_dir.absolute()
     try:
@@ -222,7 +239,7 @@ def main():
             state = load(control)
             if state['status'] == 'verified_local':
                 require(digest(current(state, control)) == state['rounds'][-1]['candidate_digest'], 'verified candidate changed')
-        print(json.dumps(state, indent=2))
+        print(json.dumps(routing_summary(state) if args.summary else state, indent=2))
         return 1 if args.require_verified and state['status'] != 'verified_local' else 0
     except (Invalid, OSError, TypeError, KeyError) as exc:
         print(f'audit-status: {exc}', file=sys.stderr)

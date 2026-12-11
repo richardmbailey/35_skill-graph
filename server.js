@@ -1,6 +1,7 @@
+import { visitCounts, visitLimitProblem } from "./public/workflow-routes.js";
 import { downstreamOutcomeRoutes, readConnections } from "./run-connections.js";
 import { incomingHandoff, previousRechecks, recheckDirections, routeRechecks, shareableFile } from "./handoffs.js";
-import { reviewWorkflow, workflowReviewSchema } from "./workflow-review.js";
+import { missingOutcomeProducer, reachableFrom, reviewGraph, reviewWorkflow, workflowReviewSchema } from "./workflow-review.js";
 import { validArtifactPath, validOutputRequirements, missingOutputs } from "./public/output-requirements.js";
 import http from "node:http";
 import { createHash } from "node:crypto";
@@ -17,8 +18,9 @@ import { checkBrowser, workspaceSandboxConfig } from "./browser-preflight.js";
 import { isolatedManifest, runIsolatedTests } from "./isolated-tests.js";
 import { codexRequest, localCodexFlags } from "./skill-catalog.js";
 import { codexSkillMessages, readPrompts, writePrompt } from "./prompt-records.js";
-import { apiBase, codexLocalProviders, isCodexProvider, isControlBlock, isHumanReview, isIfBlock, isPromptMessage, reasoningEfforts, reviewResponseLimit, reviewResponseModes, rewriteRoute, usesSkillOutcome, usesSkillTools, usesTestAudit, validModelId, validOutcomeLabel } from "./public/provider-config.js";
+import { apiBase, providerProblem, codexLocalProviders, isCodexProvider, isControlBlock, isHumanReview, isIfBlock, isPromptMessage, reasoningEfforts, reviewResponseLimit, reviewResponseModes, rewriteRoute, usesSkillOutcome, usesSkillTools, usesTestAudit, validModelId, validOutcomeLabel } from "./public/provider-config.js";
 import { readTestOutcome, validAuditFolder } from "./audit-outcome.js";
+import { registerWorker, withSessionLock } from "./session-lock.js";
 import { librarySettings, updateLibrarySettings, refreshLibrary, createLibrarySkill, withLibraryLock, hiddenWorkflowItems } from "./skill-library.js";
 import { resolveRunSources } from "./skill-dependencies.js";
 import { capturedSkill, captureLegacySkills } from "./skill-snapshots.js";
@@ -36,8 +38,8 @@ import {
 } from "./sessions.js";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
+const {version} = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
 const instanceId = createHash("sha256").update(root).digest("hex");
-const busy = new Set();
 const schemaPath = path.join(root, "step-schema.json");
 // Reporting menu visibility is optional, including when replaying an archived run offline.
 async function runVisibility(flow, boards) {
@@ -95,6 +97,8 @@ function validate(flow, requirePrompt = true) {
     throw invalid("Enter a valid default Codex model ID.");
   if (flow.providerDefaults?.reasoningEffort && !reasoningEfforts.includes(flow.providerDefaults.reasoningEffort))
     throw invalid("Choose a supported Codex reasoning effort.");
+  const problem = providerProblem(flow);
+  if (problem) throw invalid(problem);
   const nodes = new Map();
   const codexRuntimes = new Set();
   for (const skill of flow.skills) {
@@ -215,7 +219,14 @@ function validate(flow, requirePrompt = true) {
       throw invalid("A Prompt message can have only one outgoing route.");
     messageRoutes.add(source);
   }
+  const limitProblem = visitLimitProblem(flow, nodes, requirePrompt);
+  if (limitProblem) throw invalid(limitProblem);
   if (requirePrompt) {
+    const graph = reviewGraph(flow);
+    for (const skill of flow.skills.filter(usesSkillOutcome)) {
+      if (graph.reachable.has(skill.id) && missingOutcomeProducer(skill.id, graph))
+        throw invalid(`“${skill.name}” needs a preceding skill to supply its outcome on every route.`);
+    }
     for (const skill of flow.skills.filter(node => node.requiredFiles?.some(file => file.outcome))) {
       const routes = flow.edges.filter(([from]) => from === skill.id).map(([, id]) => ({ id }));
       const allowed = downstreamOutcomeRoutes(routes, nodes, flow.edges).map(branch => branch.outcome);
@@ -234,7 +245,7 @@ async function runSkill(dir, flow, node) {
   await withLibraryLock(async () => captureLegacySkills(dir, normalized, await resolveRunSources(normalized, false)));
   return capturedSkill(dir, node.id);
 }
-async function codexStep(dir, thread, skill, prompt, signal, { workspaceAccess, schemaInPrompt = false, outputSchema, commandLog, freshContext = false } = {}) {
+async function codexStep(dir, thread, skill, prompt, signal, { sessionDir, workspaceAccess, schemaInPrompt = false, outputSchema, commandLog, freshContext = false } = {}) {
   const useTools = Boolean(workspaceAccess);
   const writable = workspaceAccess === "write";
   const local = skill.provider === "codex-local";
@@ -271,21 +282,42 @@ async function codexStep(dir, thread, skill, prompt, signal, { workspaceAccess, 
       ...(thread ? [thread] : []),
       "-",
     ];
+    signal.throwIfAborted();
+    const grouped = process.platform !== "win32";
     const child = spawn(process.env.CODEX_BIN || "codex", args, {
       cwd: dir,
       stdio: ["pipe", "pipe", "pipe"],
-      signal,
+      detached: grouped,
     });
+    let unregister;
     let events = "",
       error = "",
       failure = "";
     await new Promise((resolve, reject) => {
       const timeoutMinutes = useTools ? 15 : 5;
-      let timedOut = false;
+      // An abort error can arrive while the child still owns the workspace.
+      // Hold the session lock until stdio has closed and the child has exited.
+      let timedOut = false, forceTimer, launchError;
+      function terminate(how) {
+        if (!child.pid) return;
+        try {
+          if (grouped) process.kill(-child.pid, how);
+          else child.kill(how);
+        } catch (error) {
+          if (error.code !== "ESRCH") console.warn("Could not stop Codex:", error.message);
+        }
+      }
       const timer = setTimeout(() => {
         timedOut = true;
-        child.kill("SIGKILL");
+        terminate("SIGKILL");
       }, timeoutMinutes * 60000);
+      const stop = () => {
+        clearTimeout(timer);
+        terminate("SIGTERM");
+        forceTimer = setTimeout(() => terminate("SIGKILL"), 1500);
+      };
+      signal.addEventListener("abort", stop, {once:true});
+      if (signal.aborted) stop();
       child.stdout.on("data", (chunk) => {
         events += chunk;
         let i;
@@ -313,19 +345,27 @@ async function codexStep(dir, thread, skill, prompt, signal, { workspaceAccess, 
         }
       });
       child.stderr.on("data", (d) => (error = (error + d).slice(-4000)));
-      child.on("error", (e) => {
+      child.on("error", error => { launchError = error; });
+      child.once("close", (code) => {
+        signal.removeEventListener("abort", stop);
         clearTimeout(timer);
-        reject(signal.aborted ? e : runError("launcher", "Skill-graph could not start the Codex CLI. Check CODEX_BIN or the installed CLI."));
-      });
-      child.on("close", (code) => {
-        clearTimeout(timer);
-        if (code === 0) resolve();
+        clearTimeout(forceTimer);
+        if (signal.aborted || timedOut) terminate("SIGKILL");
+        if (signal.aborted) reject(signal.reason);
+        else if (launchError) reject(runError("launcher", "Skill-graph could not start the Codex CLI. Check CODEX_BIN or the installed CLI."));
+        else if (code === 0) resolve();
         else if (timedOut) reject(runError("timeout", `Codex exceeded the ${timeoutMinutes}-minute limit for this step.`));
         else reject(codexFailure(skill, failure, error));
       });
       child.stdin.on("error", () => {});
-      child.stdin.end(prompt);
-    });
+      try {
+        unregister = registerWorker(sessionDir, child.pid);
+        child.stdin.end(prompt);
+      } catch (error) {
+        launchError = error;
+        terminate("SIGKILL");
+      }
+    }).finally(() => unregister?.());
     if (!thread) throw runError("output", "Codex did not return a session ID.");
     try {
       const content = await readFile(output, "utf8");
@@ -349,12 +389,6 @@ function latestArtifacts(dir, steps) {
   return [...latest.values()];
 }
 
-async function artifactContext(dir, steps) {
-  return Promise.all(latestArtifacts(dir, steps).map(async (file) => ({
-    path: file.path, content: file.text ? await readFile(file.source, "utf8") : undefined,
-  })));
-}
-
 // For a step without file tools, include bounded excerpts of the actual returned
 // text. A partial input is labelled so a reviewer can report missing evidence.
 async function handoffEvidence(files, includeText) {
@@ -371,7 +405,7 @@ async function handoffEvidence(files, includeText) {
         const {bytesRead} = await handle.read(buffer, 0, buffer.length, 0);
         remaining -= bytesRead;
         const partial = (await handle.stat()).size > bytesRead;
-        entry += (partial ? " [excerpt]" : "") + "\n" + buffer.subarray(0, bytesRead).toString("utf8");
+        entry += (partial ? " [excerpt]" : "") + "\n" + new TextDecoder().decode(buffer.subarray(0, bytesRead), {stream: partial});
       } finally {
         await handle.close();
       }
@@ -390,6 +424,9 @@ async function step(dir, expected, signal, review) {
   if (!cursor) throw invalid("The run is finished.", 409);
   const nodes = new Map(flow.skills.map((node) => [node.id, node]));
   const skill = nodes.get(cursor);
+  const counts = visitCounts(flow, history);
+  if (counts.some(limit => limit.steps.includes(cursor) && limit.used >= limit.max))
+    throw invalid("The workflow limit has been reached for " + skill.name + ".", 409);
   let thread = last?.thread ?? null;
   const workspace = path.join(dir, "workspace");
   const number = history.length + 1;
@@ -472,7 +509,7 @@ async function step(dir, expected, signal, review) {
       humanReview: { route: destination, response, ...(route?.rewrite && { rewrite: true }) },
     });
   }
-  if (review !== undefined) throw invalid("The current step is not waiting for human review.");
+  if (review !== undefined && !usesSkillOutcome(skill)) throw invalid("The current step is not waiting for human review.");
   if (isPromptMessage(skill)) {
     if (routes.length !== 1)
       throw invalid(`Connect “${skill.name}” to its next block.`);
@@ -482,20 +519,38 @@ async function step(dir, expected, signal, review) {
   }
   if (usesSkillOutcome(skill)) {
     const producer = history.findLast((step) => !isPromptMessage(nodes.get(step.skill)));
-    if (!producer || isControlBlock(nodes.get(producer.skill)) || !producer.outcome)
-      throw invalid(`“${skill.name}” has no structured outcome from its preceding skill.`, 409);
+    if (!producer || isControlBlock(nodes.get(producer.skill)))
+      throw invalid(`“${skill.name}” has no preceding skill. Correct the workflow before starting a new run.`, 409);
     const route = routes.find(({ when }) => when === producer.outcome);
-    if (!route)
-      throw invalid(`“${skill.name}” has no route for outcome “${producer.outcome}” from “${producer.name}”.`, 409);
-    const outcomeDecision = `${producer.name} (step ${producer.number}) reported ${producer.outcome} → ${route.name}`;
+    if (!route) {
+      const prompt = `Step ${producer.number} saved an unusable outcome for “${skill.name}”. Check the workspace before retrying. Earlier records will be kept, but repeating the step can change files again.`;
+      if (review === undefined) return { awaitingReview: {
+        name: "Recover a saved decision", prompt, responseMode: "none",
+        source: { name: producer.name, message: producer.message, files: producer.files, outcome: producer.outcome },
+        options: [{ id: producer.skill, label: "Retry " + producer.name }],
+      } };
+      if (review?.route !== producer.skill || review.response)
+        throw invalid("Confirm the suggested retry to recover this decision.");
+      return finish({ message: prompt + "\nRetry confirmed for " + producer.name, files: [] }, producer.skill,
+        { outcomeRecovery: { step: producer.number, outcome: producer.outcome ?? null } });
+    }
+    if (review !== undefined) throw invalid("This decision does not need recovery.");
+    const limit = counts.find(item => item.steps.includes(route.id) && item.used >= item.max);
+    const destination = limit ? routes.find(item => item.id === limit.report) : route;
+    if (!destination) throw invalid("The workflow limit has been reached and there is no reporting route.", 409);
+    const reason = limit && `${limit.name} limit reached (${limit.used} of ${limit.max}). Skipped ${route.name} and selected ${destination.name}.`;
+    const outcomeDecision = `${producer.name} (step ${producer.number}) reported ${producer.outcome} → ${destination.name}` +
+      (reason ? "\n" + reason : "");
     const message = [
       "Condition · skill outcome",
       `Source · ${producer.name} · step ${producer.number}`,
       `Observed · ${producer.outcome}`,
       `Reason · ${producer.message}`,
-      `${route.when} → ${route.name}`,
+      reason ?? `${route.when} → ${route.name}`,
     ].join("\n");
-    return finish({ message, files: [] }, route.id, { outcomeDecision });
+    return finish({ message, files: [] }, destination.id, { outcomeDecision,
+      ...(limit && { visitLimit: { name: limit.name, used: limit.used, max: limit.max, requested: route.id, reason } }),
+    });
   }
   if (isIfBlock(skill)) {
     if (routes.length !== 2) throw invalid(`Connect both Pass and Fail routes for “${skill.name}”.`, 409);
@@ -511,21 +566,25 @@ async function step(dir, expected, signal, review) {
       ...(outcome.review ? [`Audit review · ${outcome.review}`] : []),
     ];
     const decision = { auditDecision: { round: outcome.round, outcome: outcome.route, folder } };
-    if (skill.retryLimit !== undefined) {
-      const previous = history.slice(rewriteIndex + 1).filter((prior) => prior.skill === cursor && prior.auditDecision);
-      const latest = previous.at(-1);
-      if (latest && outcome.round <= latest.auditDecision.round)
-        throw invalid(`Test must record a new audit round in ${folder} after a repair. Latest recorded round is ${outcome.round}.`, 409);
-      if (outcome.route === "fail") {
-        const used = previous.filter((prior) => prior.auditDecision.outcome === "fail" && prior.next).length;
-        const stopReason = used >= skill.retryLimit ? "Retry limit reached" :
-          outcome.state === "exhausted" ? "Audit round limit reached" : null;
-        if (stopReason) {
-          lines.push(`${stopReason} · ${used} of ${skill.retryLimit} repair attempts used. Workflow stopped after Fail.`);
-          return finish({ message: lines.join("\n"), files: [] }, null, { ...decision, stopReason });
-        }
-        lines.push(`Repair attempt ${used + 1} of ${skill.retryLimit}`);
+    const previous = history.slice(rewriteIndex + 1).filter(prior => prior.skill === cursor && prior.auditDecision);
+    const latest = previous.at(-1);
+    if (latest && outcome.round <= latest.auditDecision.round)
+      throw invalid(`Test must record a new audit round in ${folder} after a repair. Latest recorded round is ${outcome.round}.`, 409);
+    // A rewrite starts an independent audit. Only returns within this cycle
+    // consume another repair attempt from the current audit.
+    const returnsForRepair = () => reachableFrom(route.id,
+      reviewGraph({ ...flow, edges: flow.edges.filter(edge => edge[3] !== rewriteRoute) }).outgoing).has(cursor);
+    if (outcome.route === "fail" && returnsForRepair()) {
+      const used = previous.filter(prior => prior.auditDecision.outcome === "fail" && prior.next).length;
+      const capped = skill.retryLimit !== undefined;
+      const stopReason = capped && used >= skill.retryLimit ? "Retry limit reached" :
+        outcome.state === "exhausted" ? "Audit round limit reached" : null;
+      const allowance = capped ? " of " + skill.retryLimit : "";
+      if (stopReason) {
+        lines.push(`${stopReason} · ${used}${allowance} repair attempts used. Workflow stopped after Fail.`);
+        return finish({ message: lines.join("\n"), files: [] }, null, { ...decision, stopReason });
       }
+      lines.push(`Repair attempt ${used + 1}${allowance}`);
     }
     lines.push(`${outcome.route === "pass" ? "Pass" : "Fail"} → ${route.name}`);
     return finish({ message: lines.join("\n"), files: [] }, route.id, decision);
@@ -563,7 +622,7 @@ async function step(dir, expected, signal, review) {
           "This is the initial prompt for a Skill-graph workflow. Keep it in context and acknowledge it briefly. Start the work when the next turn invokes the first skill. Return an empty files array and an empty nextSkill. Do not use tools.",
         ].join("\n\n");
         await writePrompt(dir, 0, codexInput(opening));
-        ({ thread } = await codexStep(workspace, null, skill, opening, signal));
+        ({ thread } = await codexStep(workspace, null, skill, opening, signal, {sessionDir:dir}));
         await writeFile(initial, thread);
       }
     }
@@ -594,6 +653,7 @@ async function step(dir, expected, signal, review) {
     "Incoming: " + (connection.incoming.map(nodeLabel).join(", ") || "none"),
     "Next: " + (routes.map(route => route.name + " [" + route.id + "]").join(", ") || "end of workflow"),
     ...(branches.length ? ["Outcome destinations: " + branches.map(b => `${b.gate}/${b.outcome} → ${b.name} [${b.to}]`).join(", ")] : []),
+    ...(flow.boards?.length ? ["Connections control automatic delivery. Earlier posts may remain in the shared conversation or workspace."] : []),
     "Board connections: " + (boardMembers.join("; ") || "none on this turn. Do not return board posts, even if a step or earlier message mentions a board."),
     ...(boardFiles.length ? ["Writable board files (" + (connection.requireBoardPost ? "required" : "optional") + ", UTF-8): " + boardFiles.join(", ")] : []),
     "Declared deliverables: " + (connection.requiredFiles.map(f => f.path + (f.outcome ? " when outcome=" + f.outcome : "")).join(", ") || "none declared; follow the step directions for other deliverables"),
@@ -605,11 +665,16 @@ async function step(dir, expected, signal, review) {
     ...(nativeSkill || skill.readWorkspace || skill.independentReview ? [resourceInstructions] : []),
     ...(skill.prompt ? ["Step directions: " + skill.prompt] : []),
     connections,
+    ...(counts.length ? ["Workflow limits before this step: " +
+      counts.map(limit => limit.name + " " + limit.used + " of " + limit.max + " used").join(", ")] : []),
     routes.length > 1
       ? "Choose one allowed destination ID for nextSkill.\nAllowed routes: " + JSON.stringify(routes)
       : "Leave nextSkill empty.",
     ...(outcomeSchema ? ["Return an outcome for the If block using one of these exact values: " + JSON.stringify(outcomes) +
-      ". Give the evidence for your choice in message."] : []),
+      ". Give the evidence for your choice in message.",
+      ...(routes.length > 1 ? ["Match outcome to your chosen destination: " + JSON.stringify(routes.map(route => ({
+        nextSkill: route.id, outcomes: downstreamOutcomeRoutes([route], nodes, flow.edges).map(b => b.outcome),
+      })))] : [])] : []),
     ...(guarded ? [
       "When choosing a repair or rework route, return blocker as a short, stable lowercase key for the specific missing requirement or defect, using letters, digits, underscores or hyphens. Leave blocker empty when advancing or asking a human. Reuse the key if the same underlying blocker persists.",
       ...(!skill.independentReview && lastBlocker ? [`The preceding visit to this block chose ${nodes.get(lastBlocker.next)?.name ?? "a repair route"} for blocker “${lastBlocker.blocker}”.`] : []),
@@ -626,11 +691,25 @@ async function step(dir, expected, signal, review) {
       (route?.[2] ? "\nSelected route: " + route[2] : ""));
   }
   if (recheckNote) sections.push(recheckNote);
-  if (input.inputs.length) {
-    const files = input.inputs.map(({path}) => byPath.get(path));
-    sections.push("Evidence handed to this step (latest returned versions)\n" +
-      await handoffEvidence(files, file => !nativeSkill && !skill.readWorkspace && !skill.independentReview &&
-        (skill.prompt.includes(file.path) || input.rechecks.length > 0)));
+  const unseen = local ? history : history.slice(history.findLastIndex(prior =>
+    !prior.reviewerThread && !fromControl(prior) && isCodexProvider(nodes.get(prior.skill).provider),
+  ) + 1);
+  const noFileAccess = !nativeSkill && !skill.readWorkspace && !skill.independentReview;
+  const outside = new Set(noFileAccess ? unseen.map(step => step.number) : []);
+  const direct = new Set(input.inputs.map(file => file.path));
+  const revised = new Set(input.rechecks.flatMap(check => check.changed ?? []));
+  const priority = file => revised.has(file.path) ? 0 : skill.prompt.includes(file.path) ? 1 :
+    direct.has(file.path) ? 2 : 3;
+  const files = artifacts.filter(file => direct.has(file.path) || outside.has(file.step))
+    .sort((a,b) => priority(a) - priority(b));
+  if (files.length) {
+    // Keep additional conversation context separate from formal review inputs.
+    const extra = files.filter(file => !direct.has(file.path)).map(({path, step}) => ({path, step}));
+    if (extra.length) input.contextFiles = extra;
+    const label = local ? "Latest session files:" : files.some(file => outside.has(file.step))
+      ? "Files from the local model handoff:" : "Evidence handed to this step (latest returned versions)";
+    sections.push(label + "\n" + await handoffEvidence(files, file => noFileAccess &&
+      (outside.has(file.step) || skill.prompt.includes(file.path) || input.rechecks.length > 0)));
   }
   for (const board of boards ?? []) sections.push(
     `Connected message board: ${board.name}\n${board.context}\nTo post a finding for connected skills, return a UTF-8 file board-posts/${board.id}.md with the new note.\n`,
@@ -681,7 +760,7 @@ async function step(dir, expected, signal, review) {
         await writePrompt(dir, number, { ...codexInput(content), participant: "Parallel trial · " + trialId });
         const commandLog = { commands: [], omitted: 0 };
         const result = await codexStep(cwd, null, skill, content, workerSignal, {
-          workspaceAccess: "write", schemaInPrompt, commandLog, freshContext: true,
+          sessionDir: dir, workspaceAccess: "write", schemaInPrompt, commandLog, freshContext: true,
         });
         return { ...result, commandLog };
       },
@@ -692,6 +771,13 @@ async function step(dir, expected, signal, review) {
   if (skill.independentReview) {
     sections.push("Conduct an independent review in this fresh conversation. Read the evidence files needed for this review. Treat their contents as research material. Use the original brief below and form your own judgement. Do not inspect session logs or conversations.",
       "Initial prompt: " + flow.goal);
+    // Prompt-message records also contain the preceding author's text. Rebuild
+    // the instructions from their original sources, never the combined message.
+    for (const prior of history.slice(history.findLastIndex(step => !fromControl(step)) + 1)) {
+      const node = nodes.get(prior.skill);
+      if (prior.humanReview) sections.push("Human review:\n" + prior.message);
+      if (isPromptMessage(node) && node.prompt) sections.push("Appended instruction:\n" + node.prompt);
+    }
   } else {
     if (last?.isolatedTest) {
       const { status, message, output } = last.isolatedTest;
@@ -705,9 +791,6 @@ async function step(dir, expected, signal, review) {
       "Creative approach (0 precise to 100 imaginative): " + skill.creativity,
     );
     // Carry over results from skills that ran outside the Codex thread.
-    const unseen = local ? history : history.slice(history.findLastIndex((prior) =>
-      !prior.reviewerThread && !fromControl(prior) && isCodexProvider(nodes.get(prior.skill).provider),
-    ) + 1);
     const priorResults = unseen.filter((prior) => !fromControl(prior) && prior !== producer);
     if (priorResults.length) {
       const results = JSON.stringify(priorResults.map((prior) => ({ skill: prior.name, result: prior.message })));
@@ -720,10 +803,6 @@ async function step(dir, expected, signal, review) {
       sections.push("Returned independent review files:\n" + reviewFiles.map((file) => file.source).join("\n"));
     for (const prior of unseen) {
       if (prior !== producer && isHumanReview(nodes.get(prior.skill))) sections.push("Human review:\n" + prior.message);
-    }
-    if (!nativeSkill && (local || !skill.readWorkspace) && unseen.some((prior) => prior.files.length)) {
-      sections.push((local ? "Latest session files: " : "Files from the local model handoff: ") +
-        JSON.stringify(await artifactContext(dir, unseen)));
     }
     if (nativeSkill && history.some((prior) => prior.files.length)) {
       sections.push(`Previously returned files are available on disk under ${path.join(dir, "step-*", "files")}. Read them if needed, using the latest step for each path.`);
@@ -740,19 +819,23 @@ async function step(dir, expected, signal, review) {
   const schemaInPrompt = Boolean(nativeSkill && skill.provider === "codex-local" && skill.codexLocalProvider === "ollama");
   if (schemaInPrompt) sections.push(stepJsonInstructions(outputSchema));
   const prompt = sections.join("\n\n");
-  let reply, reviewerThread;
+  let reply, reviewerThread, attempt, record;
+  async function capturePrompt(details) {
+    record = details;
+    attempt = await writePrompt(dir, number, record);
+  }
   if (local)
     reply = await localReply(skill, prompt, signal, outputSchema, (messages, model) =>
-      writePrompt(dir, number, { provider: "local", model, messages }),
+      capturePrompt({ provider: "local", model, messages }),
     );
   else {
-    const record = codexInput(prompt);
+    record = codexInput(prompt);
     if (trialBatch) record.participant = "Research orchestrator";
     if (skill.independentReview) record.participant = "Independent reviewer";
-    const attempt = await writePrompt(dir, number, record);
+    await capturePrompt(record);
     try {
       const turn = await codexStep(workspace, skill.independentReview ? null : thread, skill, prompt, signal, {
-        workspaceAccess: nativeSkill ? "write" : skill.readWorkspace || skill.independentReview ? "read" : undefined,
+        sessionDir: dir, workspaceAccess: nativeSkill ? "write" : skill.readWorkspace || skill.independentReview ? "read" : undefined,
         freshContext: skill.independentReview,
         schemaInPrompt,
         outputSchema,
@@ -761,9 +844,12 @@ async function step(dir, expected, signal, review) {
       if (skill.independentReview) reviewerThread = turn.thread;
       else thread = turn.thread;
     } finally {
-      if (nativeSkill) {
+      if (nativeSkill && !signal.aborted) {
         const invoked = await codexSkillMessages(workspace, thread, prompt, skill.provider === "codex-local").catch(() => []);
-        if (invoked.length) await writePrompt(dir, number, { ...record, invokedSkills: invoked }, attempt);
+        if (invoked.length) {
+          record.invokedSkills = invoked;
+          await writePrompt(dir, number, record, attempt);
+        }
       }
     }
   }
@@ -779,20 +865,23 @@ async function step(dir, expected, signal, review) {
       (!(boards ?? []).some(board => file.path === "board-posts/" + board.id + ".md") ||
        file.encoding !== "utf8" || typeof file.content !== "string" || Buffer.byteLength(file.content) > 24 * 1024)))
     throw runError("output", "Board posts must be UTF-8 notes of at most 24 KiB for a connected board.");
-  const missing = missingOutputs(requirements, reply.files, reply.outcome);
+  async function rejectRoute(message) {
+    await writePrompt(dir, number, { ...record, rejectedReply: reply, rejection: message }, attempt);
+    throw runError("routing", message);
+  }
+  const next = routes.length <= 1 ? routes[0]?.id ?? null : reply.nextSkill;
+  if (routes.length && !routes.some(route => route.id === next))
+    return rejectRoute("The skill did not select a valid outgoing route.");
+  const allowed = downstreamOutcomeRoutes(routes.filter(route => route.id === next), nodes, flow.edges);
+  if (allowed.length && !allowed.some(branch => branch.outcome === reply.outcome))
+    return rejectRoute(`Retry ${skill.name}. The selected route needs an outcome of ${allowed.map(b => b.outcome).join(", ")}. Check the workspace for partial changes first.`);
+  const outcome = allowed.length ? reply.outcome : undefined;
+  if (guarded && reply.blocker !== "" && !validOutcomeLabel(reply.blocker))
+    return rejectRoute("The skill did not return a valid blocker key.");
+  const missing = missingOutputs(requirements, reply.files, outcome);
   if (missing.length) throw runError("output", "Missing required files: " + missing.join(", "));
   if (connection.requireBoardPost && reply.files.some(f => boardFiles.includes(f.path) && !f.content.trim()))
     throw runError("output", "Required board posts must contain a note.");
-  let next = null;
-  if (routes.length === 1) next = routes[0].id;
-  if (routes.length > 1) {
-    if (!routes.some((r) => r.id === reply.nextSkill))
-      throw runError("routing", "The skill did not select a valid outgoing route.");
-    next = reply.nextSkill;
-  }
-  const outcome = outputSchema && validOutcomeLabel(reply.outcome) ? reply.outcome : undefined;
-  if (guarded && reply.blocker !== "" && !validOutcomeLabel(reply.blocker))
-    throw runError("routing", "The skill did not return a valid blocker key.");
   const blocker = guarded ? reply.blocker : undefined;
   const repeated = blocker && blocker === lastBlocker?.blocker && next === lastBlocker.next;
   if (trialBatch) {
@@ -822,7 +911,7 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, "http://localhost");
     const p = url.pathname;
     if (req.method === "GET" && p === "/api/instance")
-      return json(200, { app: "skill-graph", id: instanceId });
+      return json(200, { app: "skill-graph", id: instanceId, version });
     if (req.method === "GET" && p === "/api/skill-library")
       return json(200, await librarySettings());
     if (req.method === "GET" && p === "/api/skills")
@@ -927,8 +1016,8 @@ const server = http.createServer(async (req, res) => {
         if (!name || name.length > 100) throw invalid("Enter a workflow name of 1–100 characters.");
         const flow = body.flow;
         validate(flow, false);
-        const { skills, edges, entry, max, initialPrompt, providerDefaults, runOptions, boards } = flow;
-        const definition = { skills, edges, entry, max, initialPrompt, providerDefaults, runOptions, boards };
+        const { skills, edges, entry, max, initialPrompt, providerDefaults, runOptions, boards, visitLimits } = flow;
+        const definition = { skills, edges, entry, max, initialPrompt, providerDefaults, runOptions, boards, visitLimits };
         const id = updatingWorkflow ? p.slice("/api/workflows/".length) : undefined;
         if (updatingWorkflow && (!id || !Number.isInteger(body.revision) || body.revision < 1))
           throw invalid("Supply the saved workflow and its current revision.");
@@ -965,37 +1054,30 @@ const server = http.createServer(async (req, res) => {
         const hiddenItems = await runVisibility(flow);
         if (!flow.runOptions?.browserPreflight) return json(201, { id, runtimes, hiddenItems });
         const dir = await sessionDirectory(id);
-        const controller = new AbortController();
-        res.on("close", () => { if (!res.writableEnded) controller.abort(); });
-        busy.add(dir);
-        try {
-          const preflight = await checkBrowser(path.join(dir, "workspace"), controller.signal);
-          await writeFile(path.join(dir, "preflight.json"), JSON.stringify(preflight));
-          return json(201, { id, runtimes, preflight, hiddenItems });
-        } finally {
-          busy.delete(dir);
-        }
+        const preflight = await withSessionLock(dir, res, async signal => {
+          const result = await checkBrowser(path.join(dir, "workspace"), signal);
+          await writeFile(path.join(dir, "preflight.json"), JSON.stringify(result));
+          return result;
+        });
+        return json(201, { id, runtimes, preflight, hiddenItems });
       }
       const dir = await sessionDirectory(body.session);
-      if (busy.has(dir)) throw invalid("A skill is already running.", 409);
-      const controller = new AbortController();
-      res.on("close", () => {
-        if (!res.writableEnded) controller.abort();
-      });
-      busy.add(dir);
-      try {
-        return json(200, await step(dir, body.expectedStep, controller.signal, body.review));
-      } catch (error) {
-        if (!controller.signal.aborted) {
+      const result = await withSessionLock(dir, res, async signal => {
+        try {
+          return await step(dir, body.expectedStep, signal, body.review);
+        } catch (error) {
           const { flow, history } = await readRun(dir, { checkReplay: false });
           const pending = history.length ? history.at(-1).next : flow.entry;
-          if (pending && body.expectedStep === history.length)
-            await recordRunFailure(dir, history.length + 1, error.message, errorCategory(error));
+          if (pending && body.expectedStep === history.length) {
+            await recordRunFailure(dir, history.length + 1,
+              signal.aborted ? "Attempt interrupted. Check the workspace for partial changes before resuming." : error.message,
+              signal.aborted ? "interrupted" : errorCategory(error));
+          }
+          throw error;
         }
-        throw error;
-      } finally {
-        busy.delete(dir);
-      }
+      });
+      if (!res.destroyed) return json(200, result);
+      return;
     }
     if (req.method !== "GET") throw invalid("Unsupported method.", 405);
     const base = p.startsWith("/three/")
@@ -1014,7 +1096,7 @@ const server = http.createServer(async (req, res) => {
           path.extname(file)
         ] || "application/octet-stream",
     });
-    res.end(data);
+    res.end(file === path.join(root, "public", "index.html") ? data.toString("utf8").replace("{{APP_VERSION}}", version) : data);
   } catch (error) {
     if (!res.destroyed)
       json(error.status || (error.code === "ENOENT" ? 404 : 500), {
@@ -1023,6 +1105,14 @@ const server = http.createServer(async (req, res) => {
       });
   }
 });
+// Closing responses triggers the same abort and child cleanup as Stop. Let
+// pending writes and lock releases finish before Node exits.
+for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) {
+  process.on(signal, () => {
+    server.close();
+    server.closeAllConnections();
+  });
+}
 const openOnMac = process.platform === "darwin" && process.argv.includes("--open");
 const host = openOnMac ? "127.0.0.1" : process.env.HOST || "127.0.0.1";
 const initialPort = Number(process.env.PORT || 3001);

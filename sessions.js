@@ -18,6 +18,7 @@ import {
 } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { runStatus } from "./public/run-status.js";
 import { randomUUID } from "node:crypto";
 import yazl from "yazl";
 import { archivedPromptFiles } from "./prompt-records.js";
@@ -193,7 +194,7 @@ export async function downloadSession(id, res) {
   }
   const zip = new yazl.ZipFile();
   const latest = new Map();
-  const trace = ["# Skill-graph run", flow.goal];
+  const trace = ["# Skill-graph run", runStatus(history.at(-1)), flow.goal];
   zip.addFile(path.join(dir, "workflow.json"), id + "/workflow.json");
   for (const { name, directory, bytes, bits } of skillFiles) {
     if (directory) zip.addEmptyDirectory(id + "/" + name);

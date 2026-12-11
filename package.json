@@ -1,6 +1,6 @@
 {
   "name": "skill-graph",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "type": "module",
   "scripts": {
@@ -9,7 +9,8 @@
     "start": "node server.js",
     "predev": "npm run setup",
     "dev": "node server.js",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "check:release": "node scripts/check-release.js"
   },
   "dependencies": {
     "three": "0.180.0",
