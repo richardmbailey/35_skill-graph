@@ -37,7 +37,7 @@ If you stop a step, wait for the worker to exit and check the workspace for part
 
 Run `npm test` for the automated suite. For the optional editor checks, run `node scripts/check-browser.js` with Playwright and Chromium installed. You can set `PLAYWRIGHT_PATH` and `CHROMIUM_PATH` to existing installations. The browser test uses a disposable copy and simulated provider calls.
 
-The footer reads the version from `package.json`. Run `npm run check:release` at the tagged commit to compare the package and lockfile with the Git tag. Before tagging, pass the intended tag as an argument, for example `npm run check:release -- v0.1.2`.
+The footer reads the version from `package.json`. Run `npm run check:release` at the tagged commit to compare the package and lockfile with the Git tag. Before tagging, pass the intended tag as an argument, for example `npm run check:release -- v0.1.3`.
 
 <details>
 <summary>Isolated live tests</summary>
